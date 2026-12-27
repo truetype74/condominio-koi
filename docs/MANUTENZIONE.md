@@ -24,7 +24,15 @@ Guida per chi mette mano al progetto dopo l'installazione iniziale.
 
 ### LXC Proxmox
 
-Dall'host, con il numero dell'LXC (vedi riepilogo dell'installazione):
+Dall'host, con la cartella aggiornata del progetto:
+
+```bash
+bash aggiorna.sh
+```
+
+`aggiorna.sh` cerca l'LXC con hostname `condominio` (oppure usa `LXC=NUMERO bash aggiorna.sh`), copia `server.py` e `index.html`, riavvia il servizio e verifica che sia attivo. La configurazione in `/etc/condominio/config.json` non viene toccata.
+
+In alternativa a mano, con il numero dell'LXC (vedi riepilogo dell'installazione):
 
 ```bash
 pct push NUMERO server.py /opt/condominio/server.py --perms 644
@@ -32,7 +40,7 @@ pct push NUMERO index.html /opt/condominio/index.html --perms 644
 pct exec NUMERO -- systemctl restart condominio
 ```
 
-La configurazione in `/etc/condominio/config.json` non viene toccata.
+Se l'installazione è precedente all'autenticazione, dopo l'aggiornamento la dashboard resta raggiungibile senza password: per configurare accesso, TOTP e modalità di esposizione usa `pct enter NUMERO`, poi `python3 /opt/condominio/server.py --configura /etc/condominio/config.json` e `systemctl restart condominio`.
 
 ### Desktop Linux
 

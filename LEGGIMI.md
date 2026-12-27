@@ -35,11 +35,31 @@ Da fuori casa non esporla mai in HTTP: usa Tailscale (consigliato, nessuna porta
 
 ### Aggiornare su Linux
 
-**LXC** (con il numero del tuo LXC):
+**LXC, già installato** — copia la cartella aggiornata sull'host Proxmox e lancia:
+
+```bash
+cd /root/condominio
+bash aggiorna.sh
+```
+
+Lo script trova l'LXC con hostname `condominio` (oppure usa `LXC=NUMERO bash aggiorna.sh`), sostituisce `server.py` e `index.html` in `/opt/condominio`, riavvia il servizio e controlla che risponda. La configurazione in `/etc/condominio/config.json` non viene toccata. Se la dashboard era senza password, lo script lo segnala e mostra come configurare l'accesso.
+
+In alternativa, a mano (con il numero del tuo LXC):
 
     pct push NUMERO /root/condominio/server.py /opt/condominio/server.py --perms 644
     pct push NUMERO /root/condominio/index.html /opt/condominio/index.html --perms 644
     pct exec NUMERO -- systemctl restart condominio
+
+Per configurare l'accesso dopo l'aggiornamento, senza rifare l'installazione:
+
+```bash
+pct enter NUMERO
+python3 /opt/condominio/server.py --configura /etc/condominio/config.json
+systemctl restart condominio
+exit
+```
+
+Il wizard conserva indirizzo e token di Proxmox e chiede solo come esporre la dashboard, password e TOTP facoltativo.
 
 **Desktop:** copia i nuovi `server.py` e `index.html` in `~/.local/share/condominio-koi` e riavvia `avvia.sh`. La configurazione non viene toccata.
 

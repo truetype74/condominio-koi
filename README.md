@@ -72,6 +72,7 @@ Finora è stata provata su un solo server, con un nodo. In un cluster mostra sol
 | `index.html` | la pagina: grafica, animazione, login e demo |
 | `server.py` | il backend per Linux (desktop e LXC, Python 3.9+, nessuna dipendenza) |
 | `installa.sh` | l'installatore per Linux: desktop o LXC su host Proxmox |
+| `aggiorna.sh` | aggiorna un LXC `condominio` già installato |
 | `avvia.sh` | l'avvio sul desktop Linux |
 | `server.ps1`, `Avvia.cmd` | il backend per Windows (PowerShell 5.1, senza Python) |
 | `installa-windows.ps1` | l'installatore per Windows |
