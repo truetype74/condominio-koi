@@ -1,4 +1,4 @@
 @echo off
-title Condominio Proxmox
+title Condominio Koi
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0server.ps1" %*
 if errorlevel 1 pause

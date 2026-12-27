@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Condominio Proxmox - backend in sola lettura, da tenere in un LXC.
+# Copyright 2026 truetype74
+# SPDX-License-Identifier: Apache-2.0
+"""Condominio Koi - backend in sola lettura, da tenere in un LXC.
 
 Legge l'API di Proxmox (solo richieste GET) e la passa alla pagina. Nessuna dipendenza
 oltre a Python 3.9+. Configurazione in JSON: url, impronta (SHA-256 del certificato), token, nodo.
@@ -272,7 +274,7 @@ def main():
     nomi = {"localhost", socket.gethostname().lower(), *(n.lower() for n in cfg.get("nomi", []))}
     porta = int(cfg.get("porta", 8787))
     memoria = Memoria(Lettore(Pve(cfg).get, cfg.get("nodo", "")))
-    print(f"Condominio Proxmox sulla porta {porta}", flush=True)
+    print(f"Condominio Koi sulla porta {porta}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", porta), gestore(memoria, nomi)).serve_forever()
 
 

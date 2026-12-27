@@ -1,4 +1,4 @@
-# Condominio Proxmox
+# Condominio Koi
 
 Dashboard in pixel art di un nodo Proxmox. L'elenco di LXC e VM arriva dal server: il palazzo si costruisce da solo e si aggiorna quando ne aggiungi o togli.
 
@@ -42,7 +42,7 @@ Doppio clic su `Avvia.cmd`. La prima volta chiede indirizzo, ID e segreto del to
 2. Datacenter > Permessi > Token API > Aggiungi: utente `condominio@pve`, ID `dashboard`. Copia il segreto, si vede una volta sola.
 3. Datacenter > Permessi > Aggiungi, due volte (permesso utente e permesso token API): percorso `/`, ruolo `PVEAuditor`.
 
-Il token resta cifrato in `%APPDATA%\CondominioProxmox`. La pagina si apre solo da quel PC. Per cambiare dati: `Avvia.cmd -Riconfigura`.
+Il token resta cifrato in `%APPDATA%\CondominioKoi`. La pagina si apre solo da quel PC. Per cambiare dati: `Avvia.cmd -Riconfigura`.
 
 ## Come si leggono i dati
 
@@ -57,3 +57,7 @@ Il token resta cifrato in `%APPDATA%\CondominioProxmox`. La pagina si apre solo 
 ## Se rinnovi il certificato di Proxmox
 
 La dashboard si ferma apposta, senza inviare il token. Su Windows riconfigura. Nell'LXC aggiorna `impronta` in `/etc/condominio/config.json` e riavvia con `systemctl restart condominio`.
+
+---
+
+Progetto indipendente: non è un prodotto Proxmox e non è affiliato a Proxmox Server Solutions GmbH, né approvato o sponsorizzato da essa. Proxmox® è un marchio registrato di Proxmox Server Solutions GmbH, citato solo per indicare la compatibilità.

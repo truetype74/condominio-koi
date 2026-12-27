@@ -1,8 +1,9 @@
 <!DOCTYPE html>
+<!-- Copyright 2026 truetype74. SPDX-License-Identifier: Apache-2.0 -->
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<title>Condominio Proxmox</title>
+<title>Condominio Koi</title>
 <meta name="claude:search" content="Prototipo di dashboard in pixel art per un server Proxmox. Il server è un condominio: gli LXC sono appartamenti, la VM è una casetta, le persone mostrano la CPU, gli scatoloni la RAM, lo stagno con le carpe koi il traffico di rete. Si provano stati e carichi con cursori e scenari, su dati finti.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Pixelify+Sans:wght@500;600&display=swap">
@@ -65,6 +66,7 @@ hr{border:0;border-top:2px solid var(--line);width:100%;margin:2px 0}
     <button id="pause" aria-pressed="false">Ferma animazione</button>
   </section>
 </div>
+<footer class="soft" style="margin-top:20px">Condominio Koi © 2026 <a href="https://github.com/truetype74/condominio-koi" rel="noopener" style="color:inherit">truetype74</a>, licenza Apache 2.0. Progetto indipendente, non affiliato a Proxmox.</footer>
 </main>
 <script>
 {
@@ -503,7 +505,7 @@ function draw(){
  if(n>.25){c.globalCompositeOperation='lighter';for(const x of lamps){glow(x+.5,164,38,'255,190,90',.5*n);glow(x+.5,203,26,'255,180,80',.25*n)}glow(120+PW/2,38+RO,85,'255,140,70',.2*n);for(const h of HOUSES)glow(305+h.x,198+h.y,52,'255,190,100',.16*n);c.globalCompositeOperation='source-over'}});
  c.drawImage(innC,0,0,W,H);
  at(PW/2,DY+RO,()=>{if(n>.25)for(let x=50;x<191;x+=5){box(x,25,1.5,1.5,GOLD[4]);box(x,47.5,1.5,1.5,GOLD[4])}
- const nm=HOST.node?('PROXMOX '+HOST.node).slice(0,33):'PROXMOX',up=uptime();text(nm,120-tw(nm)/2,30,'#ffab62');text(up,120-tw(up)/2,39,'#a9e0b8')});
+ const nm=HOST.node?('CONDOMINIO '+HOST.node).slice(0,33):'CONDOMINIO KOI',up=uptime();text(nm,120-tw(nm)/2,30,'#ffab62');text(up,120-tw(up)/2,39,'#a9e0b8')});
  at(PW,DY+RO,()=>{box(207.5,15,3,3,INK);box(208,15.5,2,2,tick%40<20?'#ff5a4a':'#7a2a2a')});
  G.forEach(room);at(PW/2,DY+PY/2,()=>basement(t));at(PX+SIGN()[0],DY+PY+SIGN()[1],()=>{const ink=n>.25?'#ffe3a6':'#22120a';
  for(const[y,d]of[[187,1],[197,-1]])for(let i=0;i<3;i+=.5)box(356.5-(3-i),d>0?y+2.5+i:y+2.5-i,6-i*2,.5,ink);box(355.5,187,2,2.5,ink);box(355.5,199.5,2,2.5,ink);text(fmt(sm.d)+' M{/}',363,187,ink);text(fmt(sm.u)+' M{/}',363,197,ink)});
@@ -544,7 +546,7 @@ function describe(g){
  return a+(g.ram>=90?' Scatoloni col nastro rosso: RAM quasi piena.':g.ram>=70?' Tanti scatoloni: la RAM si sta riempiendo.':' C’è ancora spazio: RAM libera.');
 }
 function ui(){
- $('host').textContent='Condominio '+(HOST.node||'Proxmox');
+ $('host').textContent='Condominio '+(HOST.node||'Koi');
  if(!G.length){$('name').textContent=S.err?'Nessun dato':'Mi collego…';$('read').textContent=S.err||'Chiedo a Proxmox l’elenco di LXC e VM.';$('sum').textContent=S.err||'';dirty=true;return}
  const g=G[S.sel],on=g.state==='on'&&!S.fog;$('name').textContent=g.name;$('read').textContent=describe(g);$('who').value=S.sel;
  $('state').innerHTML=Object.entries(STATES).filter(([k])=>LIVE||k!=='unk'&&(k!=='paused'||g.type==='VM')).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');$('state').value=g.state;$('state').disabled=S.fog;$('o-state').textContent=STATES[g.state];

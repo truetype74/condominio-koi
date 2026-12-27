@@ -88,7 +88,7 @@ Nell'LXC è `/etc/condominio/config.json`:
 | `nodo` | facoltativa; se manca, il nodo che risponde all'indirizzo di `url` |
 | `nomi` | facoltativa, altri nomi host con cui aprire la pagina |
 
-Su Windows il file è `%APPDATA%\CondominioProxmox\config.json`, con il token cifrato.
+Su Windows il file è `%APPDATA%\CondominioKoi\config.json`, con il token cifrato.
 
 ## Pagina
 

@@ -1,5 +1,7 @@
 #!/bin/bash
-# Condominio Proxmox - installazione. Si lancia sull'host Proxmox, come root.
+# Copyright 2026 truetype74
+# SPDX-License-Identifier: Apache-2.0
+# Condominio Koi - installazione. Si lancia sull'host Proxmox, come root.
 # Crea: l'utente condominio@pve con un token in sola lettura (PVEAuditor) e un LXC Debian con la dashboard.
 # Non tocca gli LXC e le VM esistenti. Per scegliere: STORAGE=... BRIDGE=... bash installa.sh
 set -euo pipefail
@@ -27,7 +29,7 @@ MODELLI="$(pvesm status --content vztmpl | awk 'NR>1 && $3=="active" {print $1; 
 # Resti di un'installazione interrotta: si riconoscono da nome e descrizione, e si eliminano solo se spenti e con conferma
 for c in /etc/pve/local/lxc/*.conf; do
   [ -f "$c" ] || continue
-  grep -q '^hostname: condominio$' "$c" && grep -q '^#Dashboard.*Condominio.*Proxmox' "$c" || continue
+  grep -q '^hostname: condominio$' "$c" && grep -q '^#Dashboard.*Condominio' "$c" || continue
   VECCHIO="$(basename "$c" .conf)"
   pct status "$VECCHIO" | grep -q stopped || fermati "l'LXC $VECCHIO \"condominio\" esiste già ed è acceso."
   echo "Trovato l'LXC $VECCHIO \"condominio\", spento, rimasto da un'installazione non riuscita."
@@ -61,7 +63,7 @@ pveam list "$MODELLI" | grep -q "$MODELLO" || pveam download "$MODELLI" "$MODELL
 echo "Creo l'LXC $CTID..."
 pct create "$CTID" "$MODELLI:vztmpl/$MODELLO" --hostname condominio --unprivileged 1 --features nesting=1 \
   --cores 1 --memory 256 --swap 256 --rootfs "$STORAGE:2" --net0 "name=eth0,bridge=$BRIDGE,ip=dhcp" \
-  --onboot 1 --description "Dashboard Condominio Proxmox"
+  --onboot 1 --description "Dashboard Condominio Koi"
 pct start "$CTID"
 echo "Aspetto la rete..."
 INDIRIZZO=''
@@ -87,7 +89,7 @@ echo "Copio la dashboard..."
 SERVIZIO="$(mktemp)"; trap 'rm -f "$TMP" "$SERVIZIO"' EXIT
 cat >"$SERVIZIO" <<'UNITA'
 [Unit]
-Description=Condominio Proxmox
+Description=Condominio Koi
 After=network-online.target
 Wants=network-online.target
 

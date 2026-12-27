@@ -1,11 +1,13 @@
-﻿# Condominio Proxmox - backend in sola lettura
+﻿# Condominio Koi - backend in sola lettura
+# Copyright 2026 truetype74
+# SPDX-License-Identifier: Apache-2.0
 # Legge l'API di Proxmox e la passa alla pagina su http://localhost. Fa solo richieste GET.
 # Avvio normale: doppio clic su Avvia.cmd. Per cambiare indirizzo o token: Avvia.cmd -Riconfigura
 param(
   [switch]$Riconfigura,
   [switch]$NoBrowser,
   [int]$Porta = 8787,
-  [string]$Config = (Join-Path $env:APPDATA 'CondominioProxmox\config.json')
+  [string]$Config = (Join-Path $env:APPDATA 'CondominioKoi\config.json')
 )
 $ErrorActionPreference = 'Stop'
 
@@ -68,13 +70,13 @@ public class PveClient {
 '@
 
 function Show-Avviso([string]$testo, [string]$tipo = 'Warning') {
-  [void][Windows.Forms.MessageBox]::Show($testo, 'Condominio Proxmox', 'OK', $tipo)
+  [void][Windows.Forms.MessageBox]::Show($testo, 'Condominio Koi', 'OK', $tipo)
 }
 
 function Read-Configurazione {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   [Windows.Forms.Application]::EnableVisualStyles()
-  $f = New-Object Windows.Forms.Form -Property @{ Text = 'Condominio Proxmox'; ClientSize = '440,250'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; StartPosition = 'CenterScreen'; TopMost = $true; Font = (New-Object Drawing.Font 'Segoe UI', 10) }
+  $f = New-Object Windows.Forms.Form -Property @{ Text = 'Condominio Koi'; ClientSize = '440,250'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; StartPosition = 'CenterScreen'; TopMost = $true; Font = (New-Object Drawing.Font 'Segoe UI', 10) }
   $campi = @(); $y = 14
   foreach ($e in 'Indirizzo di Proxmox (es. 192.168.1.10)', 'ID del token (es. condominio@pve!dashboard)', 'Segreto del token') {
     $f.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = $e; Location = "16,$y"; Size = '408,20' }))
@@ -93,7 +95,7 @@ function Read-Configurazione {
     if ($id -notmatch '^[^@\s]+@[^!\s]+![\w.-]+$') { Show-Avviso "L'ID del token ha la forma utente@pve!nome."; continue }
     if ($seg -notmatch '^[0-9a-fA-F-]{36}$') { Show-Avviso 'Il segreto è un codice di 36 caratteri.'; continue }
     try { $imp = [PveClient]::Fingerprint($nome, $pt) } catch { Show-Avviso "Non riesco a contattare ${nome}:$pt.`n$($_.Exception.GetBaseException().Message)"; continue }
-    $r = [Windows.Forms.MessageBox]::Show("Impronta del certificato di ${nome}:`n`n$imp`n`nÈ uguale a quella in Proxmox, sotto Nodo > Sistema > Certificati (pveproxy-ssl.pem oppure pve-ssl.pem)?", 'Condominio Proxmox', 'YesNo', 'Question')
+    $r = [Windows.Forms.MessageBox]::Show("Impronta del certificato di ${nome}:`n`n$imp`n`nÈ uguale a quella in Proxmox, sotto Nodo > Sistema > Certificati (pveproxy-ssl.pem oppure pve-ssl.pem)?", 'Condominio Koi', 'YesNo', 'Question')
     if ($r -ne 'Yes') { continue }
     $c = [ordered]@{ url = "https://${nome}:$pt"; impronta = $imp; nodo = ''
       # Cifrato da Windows: lo può aprire solo questo utente su questo PC
@@ -237,7 +239,7 @@ $http = New-Object Net.HttpListener
 # "localhost": raggiungibile solo da questo PC
 $http.Prefixes.Add("http://localhost:$Porta/")
 try { $http.Start() } catch { "La porta $Porta è già occupata: forse la dashboard è già aperta su http://localhost:$Porta/"; exit 1 }
-"Condominio Proxmox: http://localhost:$Porta/"
+"Condominio Koi: http://localhost:$Porta/"
 'Lascia aperta questa finestra. Per fermare: Ctrl+C.'
 if (-not $NoBrowser) { Start-Process "http://localhost:$Porta/" }
 try {

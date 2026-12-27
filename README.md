@@ -1,12 +1,14 @@
-# Condominio Proxmox
+# Condominio Koi
 
 ![La dashboard di sera: palazzo, casette e stagno](docs/copertina.jpg)
 
 *Esempio con nomi e valori inventati.*
 
-Dashboard in pixel art per un server Proxmox. Il server è un condominio: a colpo d'occhio si vede chi è acceso, chi è sotto sforzo e quanta rete passa.
+Dashboard in pixel art per server Proxmox VE. Il server è un condominio: a colpo d'occhio si vede chi è acceso, chi è sotto sforzo e quanta rete passa.
 
 La dashboard legge soltanto: non può avviare, fermare o modificare nulla.
+
+> Progetto indipendente: non è un prodotto Proxmox e non è affiliato a Proxmox Server Solutions GmbH, né approvato o sponsorizzato da essa. Proxmox® è un marchio registrato di Proxmox Server Solutions GmbH, citato solo per indicare la compatibilità.
 
 ## Come si legge la scena
 
@@ -87,3 +89,11 @@ Su Windows, per l'altro backend:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_server.ps1
 ```
+
+## Licenza e crediti
+
+Copyright 2026 truetype74. Il codice è distribuito con licenza [Apache 2.0](LICENSE).
+
+Puoi usarlo, modificarlo e ridistribuirlo, anche a scopo commerciale. Se lo ridistribuisci, conserva il copyright e la licenza, riporta i crediti del file [NOTICE](NOTICE) e segnala i file che hai modificato. È gradito un link a questo progetto anche nella pagina.
+
+Il codice è stato scritto in gran parte con l'aiuto di Claude, un'intelligenza artificiale di Anthropic.
