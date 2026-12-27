@@ -2,47 +2,85 @@
 
 Dashboard in pixel art di un nodo Proxmox. L'elenco di LXC e VM arriva dal server: il palazzo si costruisce da solo e si aggiorna quando ne aggiungi o togli.
 
-## Sul server, in un LXC (consigliato)
+## Installare su Linux
 
-1. Copia questa cartella sull'host Proxmox: `scp -r condominio root@IP_DEL_SERVER:/root/`
-2. Sull'host lancia: `bash /root/condominio/installa.sh`
-3. Leggi il riepilogo e rispondi `s`. Alla fine compare l'indirizzo da aprire.
+Lo stesso `installa.sh` sceglie il tipo di installazione in base alla macchina:
 
-L'installatore crea:
-- un LXC Debian senza privilegi (1 core, 256 MB, 2 GB) che parte con il server;
-- l'utente `condominio@pve` con un token che ha solo il ruolo `PVEAuditor`, cioè sola lettura.
+```bash
+bash installa.sh              # chiede: desktop Linux oppure LXC su host Proxmox
+bash installa.sh --desktop    # solo desktop Linux (utente normale, Python 3.9+)
+bash installa.sh --lxc        # solo host Proxmox (root)
+```
 
-Per scegliere disco o rete: `STORAGE=local-zfs BRIDGE=vmbr1 bash installa.sh`
+In entrambi i casi un wizard chiede:
 
-La pagina non ha password: la vede chiunque sia nella tua rete di casa. Non aprirla verso internet.
+1. indirizzo di Proxmox, ID e segreto del token (saltato se già configurato);
+2. dove aprire la dashboard: solo questo computer, rete di casa, Tailscale oppure Caddy/HTTPS;
+3. password (obbligatoria per LAN, Tailscale e Caddy) e, se vuoi, codice TOTP a 6 cifre.
 
-### Aggiornare
+### Desktop Linux
 
-Ricopia la cartella sull'host, poi, con il numero del tuo LXC:
+Serve Python 3.9 o successivo, nessuna dipendenza aggiuntiva. L'installatore copia i file in `~/.local/share/condominio-koi`, crea la voce **Condominio Koi** nel menu applicazioni (avvio con `~/.local/share/condominio-koi/avvia.sh`) e ti chiede se avviarla all'accesso. La configurazione sta in `~/.config/condominio-koi/config.json`.
+
+### Host Proxmox (LXC)
+
+1. Copia questa cartella sull'host: `scp -r condominio root@IP_DEL_SERVER:/root/`
+2. Sull'host: `bash /root/condominio/installa.sh` e scegli l'opzione 2.
+3. Leggi il riepilogo e rispondi `s`. L'installatore crea un LXC Debian senza privilegi (1 core, 256 MB, 2 GB) con avvio automatico e l'utente `condominio@pve` con un token in sola lettura (`PVEAuditor`). Poi parte il wizard di accesso.
+4. Alla fine stampa l'indirizzo da aprire.
+
+Per scegliere disco o rete dell'LXC: `STORAGE=local-zfs BRIDGE=vmbr1 bash installa.sh --lxc`. Il numero dell'LXC è mostrato nel riepilogo finale.
+
+Da fuori casa non esporla mai in HTTP: usa Tailscale (consigliato, nessuna porta aperta) oppure Caddy con HTTPS. Tutte le opzioni, password, TOTP, token API e nomi consentiti sono in [docs/CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) e [docs/SICUREZZA.md](docs/SICUREZZA.md).
+
+### Aggiornare su Linux
+
+**LXC** (con il numero del tuo LXC):
 
     pct push NUMERO /root/condominio/server.py /opt/condominio/server.py --perms 644
     pct push NUMERO /root/condominio/index.html /opt/condominio/index.html --perms 644
     pct exec NUMERO -- systemctl restart condominio
 
-### Rimuovere tutto
+**Desktop:** copia i nuovi `server.py` e `index.html` in `~/.local/share/condominio-koi` e riavvia `avvia.sh`. La configurazione non viene toccata.
 
-Il numero dell'LXC è quello mostrato nel riepilogo.
+### Rimuovere
+
+**LXC** (il numero è quello del riepilogo):
 
     pct stop NUMERO
     pct destroy NUMERO
     pveum user delete condominio@pve
 
-Usa gli stessi comandi se l'installazione si interrompe a metà e vuoi ripartire: quello che non esiste ancora dà solo un errore innocuo.
+Se l'installazione si interrompe a metà, usa gli stessi comandi e riparti: quello che non esiste ancora dà solo un errore innocuo.
 
-## Da questo PC Windows
+**Desktop:**
 
-Doppio clic su `Avvia.cmd`. La prima volta chiede indirizzo, ID e segreto del token. Il token si crea in Proxmox:
+    rm -rf ~/.local/share/condominio-koi ~/.config/condominio-koi
+    rm -f ~/.local/share/applications/condominio-koi.desktop ~/.config/autostart/condominio-koi.desktop
+
+## Installare su Windows (senza Python)
+
+Serve Windows 10 versione 1803 o successiva (PowerShell 5.1 e .NET Framework 4.7.2). Python non serve.
+
+Nella cartella del progetto, da PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File installa-windows.ps1
+```
+
+Lo script copia i file in `%LOCALAPPDATA%\Programs\CondominioKoi`, legge indirizzo e token di Proxmox con una finestra (il token viene cifrato con DPAPI in `%APPDATA%\CondominioKoi\config.json`), chiede come vuoi aprire la dashboard e imposta password/TOTP/token API. Alla fine propone l'avvio automatico all'accesso e l'avvio immediato.
+
+Il token di Proxmox si crea in Proxmox:
 
 1. Datacenter > Permessi > Utenti > Aggiungi: `condominio`, realm `Proxmox VE authentication server`.
 2. Datacenter > Permessi > Token API > Aggiungi: utente `condominio@pve`, ID `dashboard`. Copia il segreto, si vede una volta sola.
 3. Datacenter > Permessi > Aggiungi, due volte (permesso utente e permesso token API): percorso `/`, ruolo `PVEAuditor`.
 
-Il token resta cifrato in `%APPDATA%\CondominioKoi`. La pagina si apre solo da quel PC. Per cambiare dati: `Avvia.cmd -Riconfigura`.
+Per la rete di casa (opzione 2) servono i privilegi di amministratore per `netsh http add urlacl` e la regola del firewall; se lo script non è elevato, stampa i due comandi da eseguire. Per Tailscale/Caddy il backend resta in locale.
+
+Dopo l'installazione si usa `%LOCALAPPDATA%\Programs\CondominioKoi\Avvia.cmd`. Per cambiare dati: `Avvia.cmd -Riconfigura`; per impostare una password: `Avvia.cmd -ImpostaPassword`; per un token API: `Avvia.cmd -TokenApi nome`.
+
+**Aggiornare su Windows:** chiudi la finestra di `Avvia.cmd` e ricopia `server.ps1`, `index.html` e `Avvia.cmd` nella cartella d'installazione (oppure rilancia `installa-windows.ps1`, che conserva la configurazione). **Rimuovere:** `powershell -NoProfile -ExecutionPolicy Bypass -File installa-windows.ps1 -Disinstalla`; la configurazione in `%APPDATA%\CondominioKoi` resta, cancellala a mano se non serve più.
 
 ## Come si leggono i dati
 
@@ -56,7 +94,7 @@ Il token resta cifrato in `%APPDATA%\CondominioKoi`. La pagina si apre solo da q
 
 ## Se rinnovi il certificato di Proxmox
 
-La dashboard si ferma apposta, senza inviare il token. Su Windows riconfigura. Nell'LXC aggiorna `impronta` in `/etc/condominio/config.json` e riavvia con `systemctl restart condominio`.
+La dashboard si ferma apposta, senza inviare il token. Su Windows riconfigura; su Linux/LXC aggiorna `impronta` in `config.json` e riavvia il backend.
 
 ---
 

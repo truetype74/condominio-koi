@@ -57,11 +57,80 @@ class Sock:
     def makefile(self, *a, **k): return self.i
     def sendall(self, b): self.o.write(b)
     def settimeout(self, t): pass
+def richiesta(riga, host="condominio", intestazioni=None, corpo=b"", accesso=None, client=("192.168.1.5", 50000)):
+    testa = f"{riga} HTTP/1.0\r\nHost: {host}\r\n"
+    for k, v in (intestazioni or {}).items(): testa += f"{k}: {v}\r\n"
+    if corpo: testa += f"Content-Length: {len(corpo)}\r\n"
+    k = Sock((testa + "\r\n").encode() + corpo)
+    s.gestore(s.Memoria(s.Lettore(finto()[0])), {"condominio"}, accesso)(k, client, None)
+    parti = k.o.getvalue().split(b"\r\n\r\n", 1)
+    testa_risp = parti[0].decode("latin1")
+    stato = int(testa_risp.split()[1])
+    hdr = {}
+    for linea in testa_risp.split("\r\n")[1:]:
+        n, _, v = linea.partition(":")
+        hdr[n.strip().lower()] = v.strip()
+    return stato, (parti[1] if len(parti) > 1 else b""), hdr
 def chiedi(riga, host="condominio"):
-    k = Sock(f"{riga} HTTP/1.0\r\nHost: {host}\r\n\r\n".encode()); s.gestore(s.Memoria(s.Lettore(finto()[0])), {"condominio"})(k, ("x", 1), None)
-    return int(k.o.getvalue().split()[1]), k.o.getvalue()
+    stato, corpo, _ = richiesta(riga, host)
+    return stato, corpo
 assert chiedi("GET /api/state")[0] == 200 and b'"jellyfin"' in chiedi("GET /api/state")[1]
-assert [chiedi("GET /etc/passwd")[0], chiedi("GET /../server.py")[0], chiedi("POST /")[0], chiedi("GET /", "evil.example")[0]] == [404, 404, 501, 403]
+assert [chiedi("GET /etc/passwd")[0], chiedi("GET /../server.py")[0], chiedi("POST /")[0], chiedi("GET /", "evil.example")[0]] == [404, 404, 404, 403]
+
+# accesso: password, TOTP, sessione, token API, limite tentativi
+assert s.verifica_password("segreta", s.hash_password("segreta", 10000)) and not s.verifica_password("sbagliata", s.hash_password("segreta", 10000))
+assert not s.verifica_password("x", "rotto") and not s.verifica_password("x", "pbkdf2_sha256$1$AAAA$AAAA")
+segreto = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"   # vettore di prova RFC 6238
+assert s.codice_totp(segreto, 1) == "287082" and s.verifica_totp(segreto, "287082", adesso=59)
+assert s.verifica_totp(segreto, "287082", adesso=89) and not s.verifica_totp(segreto, "000000", adesso=59)
+assert not s.verifica_totp("non-valido", "287082", adesso=59) and not s.verifica_totp(segreto, "abc", adesso=59)
+orologio = [1000.0]
+acc = s.Accesso({"password": s.hash_password("segreta", 10000), "tentativi": 3, "blocco_minuti": 1, "sessione_ore": 1,
+                 "token": [{"nome": "script", "hash": "sha256:" + s.impronta_token("token-api-di-prova")}]}, adesso=lambda: orologio[0])
+assert acc.attivo and not s.Accesso({}).attivo and not s.Accesso({"token": []}).attivo
+esito, sess = acc.login("10.0.0.1", "segreta")
+assert esito == "ok" and acc.sessione_valida(sess) and acc.token_valido("token-api-di-prova") and not acc.token_valido("altro")
+assert not acc.sessione_valida(sess, orologio[0] + 3601)             # sessione scaduta
+esito, sess2 = acc.login("10.0.0.1", "segreta")
+assert esito == "ok"
+acc.esci(sess2); assert not acc.sessione_valida(sess2)
+for _ in range(2): assert acc.login("10.0.0.2", "sbagliata")[0] == "credenziali"
+assert acc.login("10.0.0.2", "sbagliata")[0] == "bloccato"
+assert acc.login("10.0.0.2", "segreta")[0] == "bloccato"            # bloccato anche con la password giusta
+assert acc.login("10.0.0.1", "segreta")[0] == "ok"                  # altro IP non bloccato
+orologio[0] += 61
+assert acc.login("10.0.0.2", "segreta")[0] == "ok"                  # il blocco scade
+
+# accesso via HTTP: 401, login, cookie, logout, Bearer, CSRF e TOTP
+acc = s.Accesso({"password": s.hash_password("segreta", 10000), "totp": segreto, "tentativi": 2,
+                 "token": [{"nome": "script", "hash": s.impronta_token("token-api-di-prova")}]}, adesso=lambda: orologio[0])
+assert richiesta("GET /api/state", accesso=acc)[0] == 401
+assert richiesta("GET /api/state", intestazioni={"Authorization": "Bearer sbagliato"}, accesso=acc)[0] == 401
+assert richiesta("GET /api/state", intestazioni={"Authorization": "Bearer token-api-di-prova"}, accesso=acc)[0] == 200
+assert richiesta("GET /api/state", accesso=acc)[2].get("x-condominio-accesso") == "1"
+codice = s.codice_totp(segreto, int(__import__("time").time() // 30))
+import json as _json
+def accedi(corpo, intestazioni=None):
+    h = {"Content-Type": "application/json", "X-Richiesta": "koi"}; h.update(intestazioni or {})
+    return richiesta("POST /api/login", intestazioni=h, corpo=_json.dumps(corpo).encode(), accesso=acc)
+assert richiesta("POST /api/login", intestazioni={"Content-Type": "application/json"}, corpo=b"{}", accesso=acc)[0] == 403
+st, _, h = accedi({"password": "segreta", "codice": "000000"})
+assert st == 401 and "set-cookie" not in h
+st, _, h = accedi({"password": "segreta", "codice": codice})
+assert st == 200 and "HttpOnly" in h["set-cookie"] and "SameSite=Strict" in h["set-cookie"]
+cookie = h["set-cookie"].split(";")[0]
+st, _, _ = richiesta("GET /api/state", intestazioni={"Cookie": cookie}, accesso=acc)
+assert st == 200
+assert richiesta("POST /api/logout", intestazioni={"X-Richiesta": "koi", "Cookie": cookie}, accesso=acc)[0] == 200
+assert richiesta("GET /api/state", intestazioni={"Cookie": cookie}, accesso=acc)[0] == 401
+assert accedi({"password": "sbagliata", "codice": codice})[0] == 401
+assert accedi({"password": "sbagliata", "codice": codice})[0] == 429
+# dietro proxy fidato: Secure con HTTPS e IP da X-Forwarded-For
+proxy = s.Accesso({"password": s.hash_password("segreta", 10000), "fidati_proxy": True})
+st, _, h = richiesta("POST /api/login", intestazioni={"Content-Type": "application/json", "X-Richiesta": "koi",
+                    "X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.9"},
+                    corpo=b'{"password":"segreta"}', accesso=proxy)
+assert st == 200 and "Secure" in h["set-cookie"]
 # caduta contro spegnimento voluto
 def prova(attivita, dopo="stopped"):
     st = {"s": "running"}
@@ -124,4 +193,29 @@ def nodo(cfg="", stato=(), rotto=False):
 cluster = [{"type": "cluster", "name": "c"}, {"type": "node", "name": "a", "local": 0}, {"type": "node", "name": "b", "local": 1}]
 assert nodo("z", cluster) == ("z", "z", 0) and nodo("", cluster) == ("b", "b", 1)
 assert nodo("", []) == ("a", "a", 2) and nodo("", rotto=True) == ("a", "a", 2)
+# wizard di configurazione: mantiene Proxmox, imposta modalità e password
+import builtins, getpass, tempfile
+def prova_configura(risposte, password="segreta123"):
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "config.json")
+        with open(p, "w") as f:
+            json.dump({"url": "https://192.0.2.1:8006", "impronta": "00" * 32, "token": "u@pve!d=abc", "porta": 8787}, f)
+        it = iter(risposte)
+        vi, vg = builtins.input, getpass.getpass
+        try:
+            builtins.input = lambda prompt="": next(it)
+            getpass.getpass = lambda prompt="": password
+            s.configura(p)
+        finally:
+            builtins.input, getpass.getpass = vi, vg
+        with open(p) as f:
+            return json.load(f)
+
+c = prova_configura(["", "2", "n"])
+assert c["ascolto"] == "rete" and c["nomi"] == [] and "fidati_proxy" not in c
+assert c["token"] == "u@pve!d=abc" and s.verifica_password("segreta123", c["accesso"]["password"])
+assert not c["accesso"].get("totp")
+c = prova_configura(["", "3", "casa.tail1234.ts.net", "n", "n"])
+assert c["ascolto"] == "locale" and c["fidati_proxy"] is True and c["nomi"] == ["casa.tail1234.ts.net"]
+assert s.verifica_password("segreta123", c["accesso"]["password"])
 print("tutte le prove superate")

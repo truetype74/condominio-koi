@@ -1,4 +1,4 @@
-# Prove di allarme e scelta del nodo in server.ps1, con un Proxmox finto: non serve un server.
+﻿# Prove di allarme e scelta del nodo in server.ps1, con un Proxmox finto: non serve un server.
 # Avvio: powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_server.ps1
 $ErrorActionPreference = 'Stop'
 $errori = $null
@@ -55,6 +55,35 @@ Reset-Memoria; $script:cluster = [pscustomobject]@{ type = 'cluster'; name = 'c'
 Assert-Uguale 'nodo che risponde' (Get-Nodo $nodi) 'b'
 $script:cfg = @{ nodo = 'z' }; Assert-Uguale 'nodo configurato' (Get-Nodo $nodi) 'z'
 Reset-Memoria; $script:cluster = $null; Assert-Uguale 'nodo sconosciuto: primo acceso' (Get-Nodo $nodi) 'a'
+
+# Funzioni di sicurezza C# e autenticazione
+$sorgente = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\server.ps1')
+$marca = "Add-Type -TypeDefinition @'"
+$inizio = $sorgente.IndexOf($marca) + $marca.Length
+$fine = $sorgente.IndexOf("'@", $inizio)
+Add-Type -TypeDefinition $sorgente.Substring($inizio, $fine - $inizio) -ErrorAction Stop
+
+$hash = [Sicurezza]::HashPassword('segreta', 10000)
+Assert-Uguale 'hash password' ([Sicurezza]::VerificaPassword('segreta', $hash)) $true
+Assert-Uguale 'password sbagliata' ([Sicurezza]::VerificaPassword('altra', $hash)) $false
+$totp = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+Assert-Uguale 'TOTP RFC 6238' ([Sicurezza]::VerificaTotp($totp, '287082', 59)) $true
+Assert-Uguale 'TOTP sbagliato' ([Sicurezza]::VerificaTotp($totp, '000000', 59)) $false
+Assert-Uguale 'token SHA-256' ([Sicurezza]::Sha256Hex('abc')) 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+Assert-Uguale 'token casuali diversi' ([Sicurezza]::TokenCasuale() -ne [Sicurezza]::TokenCasuale()) $true
+
+$script:cfg = [pscustomobject]@{ nomi = @('condominio.example.com') }
+Assert-Uguale 'host esterno rifiutato' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = 'evil.example' })) $false
+Assert-Uguale 'host configurato ammesso' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = 'condominio.example.com' })) $true
+Assert-Uguale 'host IP ammesso' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = '192.168.1.5' })) $true
+$script:passwordHash = $hash; $script:totpSegreto = ''; $script:tentativiMax = 2; $script:bloccoSec = 60; $script:sessioneSec = 3600
+$script:tentativiErrati = @{}; $script:sessioni = @{}
+$token = (Test-Credenziali '10.0.0.1' 'segreta' '').token
+Assert-Uguale 'sessione valida' (Test-Sessione $token) $true
+Assert-Uguale 'login sbagliato 1' (Test-Credenziali '10.0.0.2' 'no' '').esito 'credenziali'
+Assert-Uguale 'login sbagliato 2' (Test-Credenziali '10.0.0.2' 'no' '').esito 'bloccato'
+Assert-Uguale 'bloccato anche con password giusta' (Test-Credenziali '10.0.0.2' 'segreta' '').esito 'bloccato'
+Assert-Uguale 'altro IP non bloccato' (Test-Credenziali '10.0.0.1' 'segreta' '').esito 'ok'
 
 if ($script:falliti) { "$($script:falliti) prove non superate"; exit 1 }
 'tutte le prove superate'

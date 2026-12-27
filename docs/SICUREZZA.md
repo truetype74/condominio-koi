@@ -2,34 +2,50 @@
 
 ## Protezioni presenti
 
-- **Sola lettura:** il backend sa fare soltanto richieste GET. Il token ha il ruolo `PVEAuditor` e, se risulta avere altri privilegi, la dashboard si rifiuta di partire.
+- **Sola lettura:** il backend sa fare soltanto richieste GET verso Proxmox. Il token ha il ruolo `PVEAuditor` e, se risulta avere altri privilegi, la dashboard si rifiuta di partire.
 - **Certificato:** l'impronta del certificato di Proxmox viene confrontata prima di inviare il token. Se è cambiata, il token non parte.
-- **Token nell'LXC:** è in un file leggibile solo dall'utente `condominio`, con cui gira il servizio.
-- **Token su Windows:** è cifrato e lo può aprire solo l'utente che l'ha inserito, su quel PC.
+- **Token Proxmox nell'LXC:** è in un file leggibile solo dall'utente `condominio`, con cui gira il servizio.
+- **Token Proxmox su Windows:** è cifrato e lo può aprire solo l'utente che l'ha inserito, su quel PC.
 - **LXC senza privilegi**, con un servizio che non può acquisirne.
-- **Accesso da altri siti:** il backend risponde solo a indirizzi IP e nomi di rete locale. Così un sito esterno non può leggere i dati passando dal tuo browser.
+- **Accesso da altri siti:** il backend risponde solo a indirizzi IP e nomi di rete locale, più gli eventuali nomi elencati in `nomi`. Così un sito esterno non può leggere i dati passando dal tuo browser.
+- **Password, sessioni e token API:** attivabili con la sezione `accesso` di `config.json`. Password salvata come hash PBKDF2-HMAC-SHA256 con sale (`600000` iterazioni), cookie di sessione `HttpOnly` + `SameSite=Strict` (+ `Secure` dietro HTTPS), logout, blocco temporaneo dopo troppi tentativi, token API in sola lettura salvati solo come hash.
+- **TOTP facoltativo:** codice a 6 cifre (RFC 6238) per il secondo fattore.
+- **CSRF:** le richieste POST richiedono l'header `X-Richiesta: koi` e corpo JSON; il cookie è `SameSite=Strict`.
 
-## Limiti da conoscere
+## Se la usi solo in rete locale
 
-- **La pagina non ha password.** Chi è nella tua rete vede nomi, stati e carichi delle macchine.
-- **Il collegamento tra browser e backend è HTTP**, non cifrato.
-- **Non pubblicarla** con port forwarding, tunnel o reverse proxy senza un accesso protetto davanti. Da fuori casa è preferibile una VPN.
-- **Google Fonts:** la pagina scarica i caratteri da Google, che quindi vede l'indirizzo IP di chi la apre. Senza internet usa i caratteri del sistema.
+Senza `accesso` nel file di configurazione la pagina non ha password: chi è nella tua rete vede nomi, stati e carichi delle macchine. Per evitarlo basta impostare una password (`server.py --password` / `Avvia.cmd -ImpostaPassword`) e riavviare.
 
-## Cosa non mettere nel repository
+Se la ascolti su `rete`, il collegamento è HTTP non cifrato: sulla LAN è accettabile per una dashboard di casa, ma password e cookie viaggiano in chiaro.
 
-- `config.json`, che contiene il token;
-- password, impronte e indirizzi della propria rete;
-- schermate o elenchi con i nomi delle macchine vere, se il repository è pubblico.
+## Accesso da fuori casa
 
-`.gitignore` esclude già `config.json` e `prova-da-fuori.ps1`, uno strumento di prova che contiene un indirizzo locale. Le schermate vanno controllate a mano.
+Da esterno servono **password obbligatoria e HTTPS**:
 
-## Se il token finisce in giro
+- **Consigliato: Tailscale (o VPN).** Nessuna porta pubblica, solo i tuoi dispositivi vedono la dashboard, HTTPS automatico con Tailscale Serve. Backend in locale, `fidati_proxy: true`, nome `.ts.net` in `nomi`.
+- **Caddy con dominio e HTTPS.** Il backend ascolta solo su `127.0.0.1`; Caddy pubblica solo la dashboard con certificato valido. Aggiungere il dominio a `nomi`, `fidati_proxy: true`, password e TOTP consigliato.
+- **Non esporre** l'API di Proxmox (porta 8006), il token Proxmox o il backend HTTP in chiaro su internet.
+- **Cloudflare Tunnel** è un'alternativa facile, ma i dati passano da Cloudflare; meglio abbinarci Cloudflare Access.
+- `fidati_proxy: true` va usato solo se il proxy è locale o su un canale fidato: abilita `X-Forwarded-For` e `X-Forwarded-Proto`.
 
-Sull'host Proxmox, eliminalo subito:
+Guida operativa in [CONFIGURAZIONE.md](CONFIGURAZIONE.md).
+
+## Buone pratiche
+
+- Usare password lunga (almeno 12-16 caratteri) e unica; attivare TOTP se esposta su internet.
+- Tenere i token API in un gestore di password; revocarli quando non servono.
+- Se il token Proxmox finisce in giro, eliminarlo subito dall'host:
 
 ```bash
 pveum user token remove condominio@pve dashboard
 ```
 
-La dashboard smette di leggere i dati. Per ripartire, rimuovi e reinstalla come spiegato nella [guida](../LEGGIMI.md).
+La dashboard smette di leggere i dati. Per ripartire, crea un nuovo token o reinstalla come spiegato nella [guida](../LEGGIMI.md).
+
+## Cosa non mettere nel repository
+
+- `config.json`, che contiene il token Proxmox e gli hash di password/TOTP/token API;
+- password, impronte e indirizzi della propria rete;
+- schermate o elenchi con i nomi delle macchine vere, se il repository è pubblico.
+
+`.gitignore` esclude già `config.json` e `prova-da-fuori.ps1`, uno strumento di prova che contiene un indirizzo locale. Le schermate vanno controllate a mano.

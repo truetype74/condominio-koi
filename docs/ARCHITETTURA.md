@@ -18,12 +18,28 @@ Ci sono due versioni equivalenti, che seguono le stesse regole e restituiscono l
 
 Percorsi serviti:
 
-| Percorso | Risposta |
-|---|---|
-| `/` | `index.html`, con `<body>` cambiato in `<body data-live>` |
-| `/api/state` | lo stato in JSON |
+| Percorso | Metodo | Risposta |
+|---|---|---|
+| `/` | GET | `index.html`, con `<body>` cambiato in `<body data-live>` (contiene la schermata di login) |
+| `/api/state` | GET | lo stato in JSON; richiede sessione o token API se l'accesso è attivo |
+| `/api/login` | POST | `{"password": "...", "codice": "123456"}`; imposta il cookie `koi_sessione` |
+| `/api/logout` | POST | invalida la sessione e cancella il cookie |
 
 Proxmox viene letto al massimo una volta ogni 4 secondi, qualunque sia il numero di schermi aperti.
+
+## Accesso
+
+Sezione facoltativa `accesso` in `config.json` (dettagli in [CONFIGURAZIONE.md](CONFIGURAZIONE.md)). Se manca, tutto resta aperto come prima.
+
+- **Password:** hash PBKDF2-HMAC-SHA256 con sale; mai in chiaro.
+- **Sessione:** cookie `koi_sessione`, `HttpOnly`, `SameSite=Strict`, `Secure` dietro HTTPS; token casuale in memoria con scadenza.
+- **TOTP:** facoltativo, RFC 6238, 6 cifre, 30 s, tolleranza ±1.
+- **Token API:** `Authorization: Bearer ...`, in sola lettura, salvati come hash SHA-256.
+- **Limite tentativi:** per IP, blocco temporaneo dopo `tentativi` errori (429).
+- **CSRF:** le POST richiedono l'header `X-Richiesta: koi` e corpo JSON; il cookie è `SameSite=Strict`.
+- **Proxy:** con `fidati_proxy: true` il backend usa `X-Forwarded-For` e `X-Forwarded-Proto` solo perché il proxy è locale/fidato.
+
+`server.py` e `server.ps1` implementano gli stessi formati e gli stessi endpoint: una modifica va fatta in entrambi.
 
 ### Chiamate a Proxmox
 
@@ -87,8 +103,13 @@ Nell'LXC è `/etc/condominio/config.json`:
 | `porta` | facoltativa, 8787 se manca |
 | `nodo` | facoltativa; se manca, il nodo che risponde all'indirizzo di `url` |
 | `nomi` | facoltativa, altri nomi host con cui aprire la pagina |
+| `ascolto` | facoltativa: `locale` (127.0.0.1), `rete` (0.0.0.0) o un IP |
+| `fidati_proxy` | facoltativa, `true` solo dietro proxy locale fidato |
+| `accesso` | facoltativa: password, TOTP, token API, durata sessione, limite tentativi |
 
-Su Windows il file è `%APPDATA%\CondominioKoi\config.json`, con il token cifrato.
+Su Windows il file è `%APPDATA%\CondominioKoi\config.json`, con il token cifrato. Su Linux desktop si usa `~/.config/condominio-koi/config.json`.
+
+Comandi di servizio (fuori dall'orario di lavoro del backend): `--password`, `--totp`, `--totp-nuovo`, `--totp-off`, `--token-api NOME`, `--revoca-token NOME`. Su Windows i corrispondenti sono `-ImpostaPassword`, `-DisattivaPassword`, `-Totp`, `-TotpOff`, `-TokenApi NOME`, `-RevocaToken NOME`.
 
 ## Pagina
 

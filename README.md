@@ -36,18 +36,24 @@ Apri `index.html` nel browser: parte una demo con dati finti, scenari e cursori.
 
 ## Installarla
 
-Servono Proxmox VE e l'accesso root all'host.
+Su Linux (desktop o host Proxmox) c'è un unico script con menu:
+
+```bash
+bash installa.sh
+```
+
+Per l'LXC sull'host Proxmox, in alternativa:
 
 ```bash
 scp -r condominio root@IP_DEL_SERVER:/root/
 ssh -t root@IP_DEL_SERVER bash /root/condominio/installa.sh
 ```
 
-L'installatore mostra un riepilogo e chiede conferma. Poi crea un piccolo LXC Debian e un utente Proxmox in sola lettura.
+L'installatore LXC mostra un riepilogo e chiede conferma; poi crea un piccolo LXC Debian e un utente Proxmox in sola lettura. In entrambi i casi un wizard chiede come raggiungere la dashboard (solo locale, LAN, Tailscale o Caddy) e imposta password, TOTP e token API.
 
-La [guida](LEGGIMI.md) spiega anche come aggiornarla, rimuoverla e usarla da un PC Windows senza LXC.
+Su Windows si usa `installa-windows.ps1` direttamente dal PC, senza Python e senza LXC. La [guida](LEGGIMI.md) spiega installazione, aggiornamenti e rimozione; [CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) le opzioni di accesso.
 
-> La pagina non ha password: la vede chiunque sia nella tua rete. Non aprirla verso internet.
+> Senza password la pagina è visibile a chiunque sia nella rete. Per l'accesso da fuori servono password e HTTPS (Tailscale o Caddy): vedi [SICUREZZA.md](docs/SICUREZZA.md).
 
 ### Su quali server funziona
 
@@ -63,17 +69,21 @@ Finora è stata provata su un solo server, con un nodo. In un cluster mostra sol
 
 | File | A cosa serve |
 |---|---|
-| `index.html` | la pagina: grafica, animazione e demo |
-| `server.py` | il backend per l'LXC (Python 3.9+, nessuna dipendenza) |
-| `installa.sh` | l'installatore, da lanciare sull'host Proxmox |
-| `server.ps1`, `Avvia.cmd` | il backend per Windows (PowerShell 5.1) |
+| `index.html` | la pagina: grafica, animazione, login e demo |
+| `server.py` | il backend per Linux (desktop e LXC, Python 3.9+, nessuna dipendenza) |
+| `installa.sh` | l'installatore per Linux: desktop o LXC su host Proxmox |
+| `avvia.sh` | l'avvio sul desktop Linux |
+| `server.ps1`, `Avvia.cmd` | il backend per Windows (PowerShell 5.1, senza Python) |
+| `installa-windows.ps1` | l'installatore per Windows |
 | `tests/` | le prove dei due backend, con dati inventati |
 
 ## Documentazione
 
 - [Guida all'uso](LEGGIMI.md): installare, aggiornare, rimuovere
+- [Configurazione](docs/CONFIGURAZIONE.md): chiavi di `config.json`, password, TOTP, token API, accesso da fuori (Tailscale/Caddy)
+- [Manutenzione](docs/MANUTENZIONE.md): aggiornamenti, backup, recupero password, diagnosi, come aggiungere opzioni
 - [Architettura](docs/ARCHITETTURA.md): come funziona, formato dei dati, come modificarla
-- [Sicurezza](docs/SICUREZZA.md): permessi, token, limiti
+- [Sicurezza](docs/SICUREZZA.md): permessi, token, password, accesso esterno
 - [Revisione](docs/REVISIONE.md): difetti noti e cosa è stato provato
 
 ## Provare il codice

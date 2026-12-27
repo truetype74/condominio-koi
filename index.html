@@ -38,6 +38,13 @@ select{width:100%}
 hr{border:0;border-top:2px solid var(--line);width:100%;margin:2px 0}
 @media(min-width:1080px){.layout{grid-template-columns:minmax(0,1fr) 310px}}
 @media(max-width:1079px) and (min-width:620px){.panel{grid-template-columns:1fr 1fr;column-gap:24px}.panel h2,.panel hr,#read{grid-column:1/-1}}
+#esci{min-height:36px;padding:4px 12px}
+#login{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:var(--bg)}
+#login[hidden],#login [hidden]{display:none}
+#login form{display:grid;gap:12px;width:min(360px,100%);padding:24px;background:var(--deep);border:2px solid var(--line)}
+#login input{font:inherit;color:var(--ink);background:var(--bg);border:2px solid var(--line);min-height:44px;padding:8px 12px;width:100%}
+#login input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#login-err{min-height:1.5em;color:#ff9a70}
 </style>
 </head>
 <body>
@@ -45,6 +52,7 @@ hr{border:0;border-top:2px solid var(--line);width:100%;margin:2px 0}
 <header>
   <h1 id="host">Condominio pve-01</h1>
   <p class="soft" id="sum" role="status"></p>
+  <button id="esci" type="button" hidden>Esci</button>
 </header>
 <div class="layout">
   <section aria-label="Scena">
@@ -68,6 +76,18 @@ hr{border:0;border-top:2px solid var(--line);width:100%;margin:2px 0}
 </div>
 <footer class="soft" style="margin-top:20px">Condominio Koi © 2026 <a href="https://github.com/truetype74/condominio-koi" rel="noopener" style="color:inherit">truetype74</a>, licenza Apache 2.0. Progetto indipendente, non affiliato a Proxmox.</footer>
 </main>
+<div id="login" hidden>
+  <form id="login-form" method="post" action="/api/login">
+    <h2>Condominio Koi</h2>
+    <p class="soft">Accesso riservato alla dashboard.</p>
+    <label for="login-password"><span>Password</span></label>
+    <input type="password" id="login-password" autocomplete="current-password" required>
+    <label for="login-codice" id="login-totp-label" hidden><span>Codice a 6 cifre</span></label>
+    <input type="text" id="login-codice" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" hidden>
+    <button type="submit">Entra</button>
+    <p id="login-err" class="soft" role="alert"></p>
+  </form>
+</div>
 <script>
 {
 const $=i=>document.getElementById(i), R=Math.random, LIVE='live' in document.body.dataset;
@@ -581,9 +601,38 @@ function apply(d){
  S.fog=false;S.err=d.guests.length?'':'Proxmox risponde, ma il token non vede LXC o VM su '+h.node+'.';
  $('note').textContent=`Dati reali di ${h.node}, letti alle ${new Date().toLocaleTimeString('it-IT')}. Traffico totale di LXC e VM.`+(h.diskName?` Dischi: lo spazio più pieno è ${h.diskName}.`:'')+(h.nodes>1?` Il cluster ha ${h.nodes} nodi: qui ne vedi uno.`:'');
 }
+/* ---------- Accesso ---------- */
+const login=document.getElementById('login');
+function mostraLogin(d){
+ login.hidden=false;
+ const totp=!!d?.totp,lab=document.getElementById('login-totp-label'),cod=document.getElementById('login-codice');
+ lab.hidden=!totp;cod.hidden=!totp;cod.required=totp;
+ document.getElementById('login-err').textContent=d?.bloccato?'Troppi tentativi: riprova tra qualche minuto.':'';
+ setTimeout(()=>document.getElementById('login-password').focus(),0);
+}
+document.getElementById('login-form').onsubmit=async e=>{
+ e.preventDefault();const err=document.getElementById('login-err');err.textContent='';
+ const cod=document.getElementById('login-codice'),body={password:document.getElementById('login-password').value};
+ if(!cod.hidden)body.codice=cod.value.trim();
+ try{
+  const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Richiesta':'koi'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(r.ok&&d.ok){login.hidden=true;document.getElementById('login-password').value='';cod.value='';S.err='';poll();return}
+  if(d.totp){document.getElementById('login-totp-label').hidden=false;cod.hidden=false;cod.required=true}
+  err.textContent=d.errore||'Accesso non riuscito.';
+ }catch{err.textContent='Il backend non risponde.'}
+};
+document.getElementById('esci').onclick=async()=>{
+ try{await fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','X-Richiesta':'koi'},body:'{}'})}catch{}
+ location.reload();
+};
 async function poll(){
- try{const r=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(20000)}),d=await r.json();if(d.ok)apply(d);else{S.err=d.error;S.fog=true}}
- catch{S.err='Il backend non risponde: controlla che sia in funzione.';S.fog=true}
+ try{
+  const r=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  if(r.status===401){let d={};try{d=await r.json()}catch{}ui();mostraLogin(d);return}
+  if(r.headers.get('X-Condominio-Accesso')==='1')document.getElementById('esci').hidden=false;
+  const d=await r.json();if(d.ok)apply(d);else{S.err=d.error;S.fog=true}
+ }catch{S.err='Il backend non risponde: controlla che sia in funzione.';S.fog=true}
  const n=new Date();S.hour=Math.floor((n.getHours()+n.getMinutes()/60)*4)/4;ui();setTimeout(poll,5000);
 }
 if(LIVE){HOST.node='';HOST.up=0;HOST.disk=0;start();poll()}

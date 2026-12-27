@@ -1,0 +1,111 @@
+# Manutenzione e sviluppo
+
+Guida per chi mette mano al progetto dopo l'installazione iniziale.
+
+## Come è fatto
+
+- `index.html`: pagina unica (grafica, animazione, demo, login). Nessuna libreria esterna.
+- `server.py`: backend Python 3.9+ senza dipendenze, per LXC e desktop Linux.
+- `server.ps1`: backend PowerShell 5.1 per Windows desktop; contiene anche le funzioni di sicurezza C# compilate al volo con `Add-Type`.
+- `installa.sh`: installatore Linux con menu (desktop o host Proxmox/LXC).
+- `avvia.sh`: avvio sul desktop Linux (apre il browser e tiene acceso il backend).
+- `installa-windows.ps1`: installatore Windows senza Python (copia i file, config, accesso, avvio automatico).
+- `tests/test_server.py` e `tests/test_server.ps1`: prove con un Proxmox finto.
+
+**Regola d'oro:** la logica di lettura, gli stati e l'autenticazione devono restare equivalenti nei due backend. Una modifica di comportamento va fatta in `server.py` **e** in `server.ps1`, poi verificata con entrambe le suite. I formati condivisi sono:
+
+- JSON di `/api/state` (campi e significati);
+- hash password: `pbkdf2_sha256$<iterazioni>$<sale_base64>$<hash_base64>`;
+- TOTP: RFC 6238, SHA-1, 6 cifre, 30 secondi, tolleranza ±1 passo;
+- token API: stringa casuale mostrata una volta, salvata come SHA-256 esadecimale;
+- nomi di cookie, header e endpoint (`koi_sessione`, `X-Richiesta: koi`, `X-Condominio-Accesso`, `/api/login`, `/api/logout`).
+
+## Procedura per aggiornare
+
+### LXC Proxmox
+
+Dall'host, con il numero dell'LXC (vedi riepilogo dell'installazione):
+
+```bash
+pct push NUMERO server.py /opt/condominio/server.py --perms 644
+pct push NUMERO index.html /opt/condominio/index.html --perms 644
+pct exec NUMERO -- systemctl restart condominio
+```
+
+La configurazione in `/etc/condominio/config.json` non viene toccata.
+
+### Desktop Linux
+
+Sostituire `server.py` e `index.html` nella cartella da cui si avvia il backend, poi riavviarlo.
+
+### Windows
+
+Chiudere la finestra di `Avvia.cmd`, sostituire `server.ps1` e `index.html`, riavviare `Avvia.cmd`. La configurazione in `%APPDATA%\CondominioKoi` resta.
+
+## Backup e ripristino
+
+- **Linux/LXC:** copiare `/etc/condominio/config.json` (contiene token Proxmox e hash password/TOTP/token API). Permessi `600`; non metterlo nel repository.
+- **Desktop Linux:** copiare `~/.config/condominio-koi/config.json`.
+- **Windows:** copiare `%APPDATA%\CondominioKoi\config.json`. Il token è cifrato con DPAPI: si può ripristinare solo con lo stesso utente sullo stesso PC (o riconfigurare).
+- Il resto sono solo file del progetto.
+
+## Password dimenticata o accesso bloccato
+
+Non c'è recupero via web (di proposito). Dal computer dove gira il backend:
+
+- Linux/LXC: `sudo -u condominio python3 /opt/condominio/server.py --password /etc/condominio/config.json` (oppure `python3 server.py --password`), poi riavviare il servizio.
+- Windows: `Avvia.cmd -ImpostaPassword`.
+- Se il blocco tentativi è attivo, attendere `blocco_minuti` oppure riavviare il backend (il contatore è in memoria).
+- Se si è perso l'accesso al telefono per il TOTP: `--totp-off` / `-TotpOff`, poi rigenerarlo.
+
+## Token e certificati
+
+- **Token API:** crearli con `--token-api NOME` / `-TokenApi NOME`, salvarli nel gestore password del client (vengono mostrati una sola volta), revocarli con `--revoca-token NOME` / `-RevocaToken NOME`.
+- **Token Proxmox compromesso:** `pveum user token remove condominio@pve dashboard`, poi reinstallare o creare un nuovo token e aggiornare `config.json`.
+- **Certificato Proxmox rinnovato:** aggiornare `impronta` in `config.json` (o rifare la configurazione) e riavviare. Il backend si rifiuta di partire con l'impronta sbagliata.
+- **Certificato HTTPS esterno (Caddy):** lo rinnova Caddy; il backend non lo vede.
+
+## Dietro un proxy (Tailscale Serve, Caddy)
+
+- Il backend deve ascoltare in locale (`"ascolto": "locale"`).
+- Mettere `"fidati_proxy": true` **solo** quando il proxy gira sulla stessa macchina o su un canale fidato: abilita `X-Forwarded-For` (limite tentativi per IP reale) e `X-Forwarded-Proto` (cookie `Secure`).
+- Aggiungere il nome pubblico esatto a `"nomi"` (es. `condominio.example.com` o `nodo.tailnet.ts.net`), altrimenti il controllo Host risponde 403.
+- Se cambia il dominio, aggiornare `nomi`. Non esporre mai la porta 8006 di Proxmox.
+
+## Diagnosi dei problemi
+
+| Sintomo | Controllo |
+|---|---|
+| 403 su ogni richiesta | `Host` non in `nomi` e non è IP/dominio locale |
+| 401 su `/api/state` | nessuna sessione valida o token API errato; rifare login |
+| 429 al login | troppi tentativi falliti; attendere o riavviare il backend |
+| Il login non compare | manca la sezione `accesso` con `password` o token API |
+| Cookie non viene salvato da remoto | usare HTTPS, `fidati_proxy: true` e verificare che il proxy invii `X-Forwarded-Proto: https` |
+| TOTP sempre rifiutato | orologio della macchina e del telefono allineati; segreto Base32 corretto |
+| Windows non ascolta sulla LAN | serve `netsh http add urlacl` (Amministratore) e regola firewall |
+| Porta occupata | chiudere l'altra istanza o cambiare `porta` / `-Porta` |
+| `server.ps1` non parte su Windows vecchio | serve .NET Framework 4.7.2+ (Windows 10 1803 o successivo) per PBKDF2-SHA256 |
+
+Per vedere gli errori, avviare il backend a mano in primo piano: stampa la porta e gli errori imprevisti su standard error; i log del servizio LXC sono in `journalctl -u condominio -f`.
+
+## Aggiungere un'opzione di configurazione
+
+1. Documentarla in `docs/CONFIGURAZIONE.md`.
+2. Leggerla con un default sicuro in `server.py` e in `server.ps1` (`Get-Prop`).
+3. Aggiornare la logica equivalente in entrambi i backend.
+4. Aggiungere almeno un caso a `tests/test_server.py` e, se tocca stati/errori, a `tests/test_server.ps1`.
+5. Aggiornare `ARCHITETTURA.md` e `SICUREZZA.md` se cambia il comportamento visibile.
+
+## Eseguire le prove
+
+```bash
+python3 tests/test_server.py
+```
+
+Su Windows (o con PowerShell 7 installato):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_server.ps1
+```
+
+Le prove Python coprono anche hash password, TOTP, sessioni, cookie, token API, CSRF e limite tentativi; `test_server.ps1` controlla il backend Windows con un Proxmox finto.
