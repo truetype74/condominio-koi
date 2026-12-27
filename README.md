@@ -1,3 +1,85 @@
-# condominio-proxmox
+# Condominio Proxmox
 
-Dashboard in pixel art per Proxmox, in sola lettura
+Dashboard in pixel art per un server Proxmox. Il server è un condominio: a colpo d'occhio si vede chi è acceso, chi è sotto sforzo e quanta rete passa.
+
+La dashboard legge soltanto: non può avviare, fermare o modificare nulla.
+
+## Come si legge la scena
+
+| Nella scena | Sul server |
+|---|---|
+| Appartamento | un LXC |
+| Casetta | una VM |
+| Persone in casa | CPU: da 1 (sotto il 10%) a 10 (dal 90%) |
+| Scatoloni | RAM: uno ogni 10% |
+| Stanza buia | spento |
+| Avviso rosso sulla porta | era acceso e si è fermato da solo |
+| Puntino ambra | spento, ma con l'avvio automatico |
+| Luce blu | VM in pausa |
+| Cascata e ruscello | download e upload totali |
+| Carpe koi | le 12 macchine accese con più traffico |
+| Seminterrato | CPU, RAM e disco più pieno dell'host |
+| Temporale | CPU dell'host dall'85% o RAM dal 90% |
+| Nebbia | i dati non arrivano |
+
+Il palazzo si costruisce da solo dall'elenco di Proxmox e si aggiorna quando aggiungi o togli una macchina.
+
+## Provarla senza server
+
+Apri `index.html` nel browser: parte una demo con dati finti, scenari e cursori.
+
+## Installarla
+
+Servono Proxmox VE e l'accesso root all'host.
+
+```bash
+scp -r condominio root@IP_DEL_SERVER:/root/
+ssh -t root@IP_DEL_SERVER bash /root/condominio/installa.sh
+```
+
+L'installatore mostra un riepilogo e chiede conferma. Poi crea un piccolo LXC Debian e un utente Proxmox in sola lettura.
+
+La [guida](LEGGIMI.md) spiega anche come aggiornarla, rimuoverla e usarla da un PC Windows senza LXC.
+
+> La pagina non ha password: la vede chiunque sia nella tua rete. Non aprirla verso internet.
+
+### Su quali server funziona
+
+Nulla è legato a un server particolare: macchine, risorse e dischi arrivano dall'API di Proxmox. L'installatore richiede:
+
+- un bridge con indirizzo IPv4 (`vmbr0`, oppure `BRIDGE=nome`);
+- un DHCP su quella rete;
+- internet, per scaricare il modello Debian.
+
+Finora è stata provata su un solo server, con un nodo. In un cluster mostra solo il nodo su cui è installata; per vederne un altro si imposta `nodo` nella [configurazione](docs/ARCHITETTURA.md). I limiti ancora da superare sono nella [revisione](docs/REVISIONE.md).
+
+## Contenuto
+
+| File | A cosa serve |
+|---|---|
+| `index.html` | la pagina: grafica, animazione e demo |
+| `server.py` | il backend per l'LXC (Python 3.9+, nessuna dipendenza) |
+| `installa.sh` | l'installatore, da lanciare sull'host Proxmox |
+| `server.ps1`, `Avvia.cmd` | il backend per Windows (PowerShell 5.1) |
+| `tests/` | le prove dei due backend, con dati inventati |
+
+## Documentazione
+
+- [Guida all'uso](LEGGIMI.md): installare, aggiornare, rimuovere
+- [Architettura](docs/ARCHITETTURA.md): come funziona, formato dei dati, come modificarla
+- [Sicurezza](docs/SICUREZZA.md): permessi, token, limiti
+- [Revisione](docs/REVISIONE.md): difetti noti e cosa è stato provato
+
+## Provare il codice
+
+Con Python 3.9 o successivo:
+
+```bash
+python3 tests/test_server.py
+```
+
+Su Windows, per l'altro backend:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_server.ps1
+```

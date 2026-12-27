@@ -1,0 +1,12 @@
+# Configurazione con il token
+config.json
+*.config.json
+.env
+
+# Strumento di prova, contiene un indirizzo della rete di casa
+prova-da-fuori.ps1
+
+# File generati
+__pycache__/
+*.pyc
+*.log

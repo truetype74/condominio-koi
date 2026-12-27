@@ -1,0 +1,60 @@
+# Prove di allarme e scelta del nodo in server.ps1, con un Proxmox finto: non serve un server.
+# Avvio: powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_server.ps1
+$ErrorActionPreference = 'Stop'
+$errori = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\server.ps1'), [ref]$null, [ref]$errori)
+if ($errori.Count) { $errori; exit 1 }
+# Prende solo le funzioni, senza avviare il server
+foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) { . ([scriptblock]::Create($f.Extent.Text)) }
+
+$script:falliti = 0
+function Assert-Uguale([string]$nome, $avuto, $atteso) {
+  if ("$avuto" -eq "$atteso") { "ok      $nome" } else { $script:falliti++; "ERRORE  $nome (avuto: $avuto, atteso: $atteso)" }
+}
+function New-Attivita($type, $id, $starttime, $endtime, $status) { [pscustomobject]@{ type = $type; id = $id; starttime = $starttime; endtime = $endtime; status = $status } }
+
+# Proxmox finto: risponde alle stesse chiamate di quello vero
+$script:stato = 'running'; $script:tasks = $null; $script:cluster = @()
+function Get-Pve([string]$p) {
+  if ($p -eq '/cluster/resources') { return [pscustomobject]@{ type = 'node'; node = 'a'; status = 'online' }, [pscustomobject]@{ type = 'lxc'; vmid = 7; name = 'x'; node = 'a'; status = $script:stato; maxmem = 1GB } }
+  if ($p -eq '/cluster/status') { if ($null -eq $script:cluster) { throw 'rotto' }; return $script:cluster }
+  if ($p -eq '/nodes/a/status') { return [pscustomobject]@{ uptime = 1; cpu = 0; cpuinfo = @{ cpus = 1 }; memory = @{ used = 1; total = 2 } } }
+  if ($p -like '/nodes/a/tasks*') { if ($null -eq $script:tasks) { throw 'rotto' }; return $script:tasks }
+  if ($p -like '*/config') { return [pscustomobject]@{ onboot = 1 } }
+  throw "chiamata inattesa: $p"
+}
+function Reset-Memoria {
+  $script:permessiOk = $true; $script:nodoLocale = ''; $script:registro = @(); $script:registroT = [datetime]::MinValue
+  $script:cfg = @{ nodo = '' }; foreach ($n in 'rete', 'medie', 'avvio', 'accesi', 'fermati') { Set-Variable $n @{} -Scope Script }
+}
+function Get-Sequenza([object[]]$registri) {
+  Reset-Memoria; $script:stato = 'running'; [void](Read-Proxmox); $script:stato = 'stopped'
+  $esiti = foreach ($r in $registri) { $script:tasks = $r; $script:registroT = [datetime]::MinValue; (Read-Proxmox).guests[0].state }
+  $esiti -join ','
+}
+
+$avvio1 = New-Attivita 'vzstart' '7' 1 2 'OK'
+$stop = New-Attivita 'vzstop' '7' 9 9 'OK'
+$fallito = New-Attivita 'vzshutdown' '7' 9 70 'command failed: got timeout'
+$avvisi = New-Attivita 'vzshutdown' '7' 9 70 'WARNINGS: 1'
+$copia = New-Attivita 'vzdump' '' 9 $null $null
+$copiaFinita = New-Attivita 'vzdump' '' 9 20 'OK'
+$altre = 1..500 | ForEach-Object { New-Attivita 'vncproxy' '1' (10 + $_) (11 + $_) 'OK' }
+
+Assert-Uguale 'caduta vera' (Get-Sequenza @(, @($avvio1))) 'down'
+Assert-Uguale 'arresto voluto' (Get-Sequenza @(, @($avvio1, $stop))) 'off'
+Assert-Uguale 'arresto concluso con avvisi' (Get-Sequenza @(, @($avvio1, $avvisi))) 'off'
+Assert-Uguale 'arresto fallito, poi caduta' (Get-Sequenza @(, @($avvio1, $fallito))) 'down'
+Assert-Uguale 'arresto voluto che esce dal registro' (Get-Sequenza @(@($avvio1, $stop), $altre)) 'off,off'
+Assert-Uguale 'la caduta resta una caduta' (Get-Sequenza @(@($avvio1), $altre)) 'down,down'
+Assert-Uguale 'registro illeggibile, poi leggibile' (Get-Sequenza @($null, @($avvio1, $stop))) 'down,off'
+Assert-Uguale 'backup in corso, poi finito' (Get-Sequenza @(@($avvio1, $copia), @($avvio1, $copiaFinita))) 'off,down'
+
+$nodi = [pscustomobject]@{ node = 'b'; status = 'online' }, [pscustomobject]@{ node = 'a'; status = 'online' }, [pscustomobject]@{ node = '0'; status = 'offline' }
+Reset-Memoria; $script:cluster = [pscustomobject]@{ type = 'cluster'; name = 'c' }, [pscustomobject]@{ type = 'node'; name = 'a'; local = 0 }, [pscustomobject]@{ type = 'node'; name = 'b'; local = 1 }
+Assert-Uguale 'nodo che risponde' (Get-Nodo $nodi) 'b'
+$script:cfg = @{ nodo = 'z' }; Assert-Uguale 'nodo configurato' (Get-Nodo $nodi) 'z'
+Reset-Memoria; $script:cluster = $null; Assert-Uguale 'nodo sconosciuto: primo acceso' (Get-Nodo $nodi) 'a'
+
+if ($script:falliti) { "$($script:falliti) prove non superate"; exit 1 }
+'tutte le prove superate'

@@ -1,0 +1,127 @@
+# Architettura
+
+```
+browser  --ogni 5 s-->  backend (LXC o Windows)  --solo GET-->  API di Proxmox :8006
+         GET /api/state                           token PVEAuditor
+```
+
+Il token resta nel backend: il browser riceve soltanto i valori da disegnare.
+
+## Backend
+
+Ci sono due versioni equivalenti, che seguono le stesse regole e restituiscono lo stesso JSON:
+
+- `server.py` gira nell'LXC come servizio `condominio`, sulla porta 8787;
+- `server.ps1` gira su Windows e risponde solo su `localhost`.
+
+**Una modifica alla logica va fatta in entrambi.**
+
+Percorsi serviti:
+
+| Percorso | Risposta |
+|---|---|
+| `/` | `index.html`, con `<body>` cambiato in `<body data-live>` |
+| `/api/state` | lo stato in JSON |
+
+Proxmox viene letto al massimo una volta ogni 4 secondi, qualunque sia il numero di schermi aperti.
+
+### Chiamate a Proxmox
+
+| Chiamata | Uso | Quando |
+|---|---|---|
+| `/access/permissions` | verifica che il token possa solo leggere | finché il controllo non riesce |
+| `/cluster/resources` | elenco, stato, CPU, RAM, traffico, dischi | a ogni lettura |
+| `/cluster/status` | quale nodo sta rispondendo | una volta, se `nodo` non è configurato |
+| `/nodes/{nodo}/status` | valori dell'host | a ogni lettura |
+| `/nodes/{nodo}/qemu?full=1` | VM in pausa | a ogni lettura, se c'è una VM accesa |
+| `/nodes/{nodo}/{tipo}/{id}/config` | avvio automatico | ogni 5 minuti, solo per chi è spento |
+| `/nodes/{nodo}/tasks` | arresto voluto o caduta | quando qualcuno si ferma, finché il motivo non è deciso |
+
+### Calcoli
+
+- **CPU:** media mobile con costante di 30 secondi, per non far andare e venire le persone.
+- **Rete:** `netin` e `netout` sono contatori cumulativi, quindi la velocità è la differenza divisa per il tempo. Dopo 25 secondi senza variazioni diventa zero. Se un contatore torna indietro, il calcolo riparte.
+- **Disco:** lo storage più pieno del nodo.
+
+### Stati
+
+| `state` | Significato |
+|---|---|
+| `on` | acceso |
+| `paused` | VM in pausa |
+| `off` | spento |
+| `down` | era acceso e si è fermato senza un comando di Proxmox |
+| `unk` | Proxmox non ne conosce lo stato |
+
+Per distinguere `off` da `down`, il backend ricorda chi ha visto acceso e, quando si ferma, guarda l'ultima attività nel registro di Proxmox. Gli arresti falliti non contano. Decide una volta sola e conserva il risultato finché la macchina non riparte. La memoria si perde quando il backend riparte. Un backup o un riavvio in corso sospende l'allarme. Se il registro non è leggibile, vale `down` finché non torna leggibile: nel dubbio avvisa.
+
+### Formato di `/api/state`
+
+```json
+{
+  "ok": true,
+  "time": "21:30:00",
+  "host": {"node": "pve", "nodes": 1, "uptime": 86400, "cores": 8,
+           "cpu": 12.5, "ram": 60.0, "disk": 48.0, "diskName": "local-lvm"},
+  "guests": [
+    {"id": 101, "name": "esempio", "type": "LXC", "state": "on", "auto": false,
+     "cores": 2, "gb": 4.0, "cpu": 5.0, "ram": 30.0, "dl": 1.2, "ul": 0.3}
+  ]
+}
+```
+
+- `cpu`, `ram` e `disk` sono percentuali; per una macchina, `cpu` è riferita ai suoi core.
+- `dl` e `ul` sono in Mb/s, `gb` è la RAM assegnata, `uptime` è in secondi.
+- `auto` è vero solo per chi è spento e ha l'avvio automatico.
+- Se qualcosa non va: `{"ok": false, "error": "motivo"}`. La pagina mostra la nebbia e il motivo.
+
+### Configurazione
+
+Nell'LXC è `/etc/condominio/config.json`:
+
+| Chiave | Contenuto |
+|---|---|
+| `url` | indirizzo di Proxmox, solo `https` |
+| `impronta` | SHA-256 del certificato di Proxmox |
+| `token` | `utente@pve!nome=segreto` |
+| `porta` | facoltativa, 8787 se manca |
+| `nodo` | facoltativa; se manca, il nodo che risponde all'indirizzo di `url` |
+| `nomi` | facoltativa, altri nomi host con cui aprire la pagina |
+
+Su Windows il file è `%APPDATA%\CondominioProxmox\config.json`, con il token cifrato.
+
+## Pagina
+
+È un solo file senza librerie. L'attributo `data-live` distingue i dati veri dalla demo.
+
+| Funzione | Compito |
+|---|---|
+| `poll`, `apply` | leggono `/api/state` e aggiornano i dati |
+| `layout` | decide piani, stanze, casette e dimensione della scena |
+| `drawStatic` | dipinge una volta le parti ferme (`paint...`) |
+| `step` | fa avanzare persone e carpe, circa 30 volte al secondo |
+| `draw` | disegna un fotogramma |
+| `ui`, `describe` | aggiornano il pannello e i testi |
+
+Se cambia l'elenco delle macchine, la scena viene ricostruita; se cambiano solo i valori, si aggiornano e basta.
+
+Stanze per piano, in base al numero di LXC:
+
+| LXC | Stanze per piano |
+|---|---|
+| fino a 6 | 2 |
+| 7-12 | 3 |
+| 13-20 | 4 |
+| 21-36 | 5 |
+| oltre 36 | 6 |
+
+Oltre 12 LXC ogni VM ha una casetta propria; altrimenti le VM condividono una o due casette a più piani.
+
+### Modifiche frequenti
+
+- **Arredo di una stanza:** dipende dal nome. Le regole sono in `KINDS` e vale la prima che corrisponde.
+- **Numero di persone:** le soglie sono in `need`.
+- **Colori delle carpe:** `KOI`.
+- **Soglie del temporale:** `storm`, nella funzione `sky`.
+
+Il backend rilegge `index.html` a ogni apertura: dopo averlo sostituito basta ricaricare la pagina. Se cambia `server.py`, va riavviato il servizio.
