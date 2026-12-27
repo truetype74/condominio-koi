@@ -57,6 +57,7 @@ Ancora da generalizzare:
 |---|---|
 | `tests/test_server.py` | superata; eseguita con Python nel browser |
 | `tests/test_server.ps1` | superata |
-| Installazione su un server vero, nodo singolo | riuscita il 26 dicembre 2026, prima di queste correzioni |
+| Installazione su un server vero, nodo singolo | riuscita il 26 dicembre 2026 |
+| Aggiornamento dello stesso server con le correzioni | riuscito il 27 dicembre 2026: stesso nodo, stessi stati, nessun falso allarme subito dopo |
 
-Non provati: le correzioni su un server vero, una caduta vera, un cluster con più nodi, versioni di Proxmox diverse da quella usata, reti senza DHCP.
+Non provati: una caduta vera e un arresto fallito su un server, un cluster con più nodi, versioni di Proxmox diverse da quella usata, reti senza DHCP.

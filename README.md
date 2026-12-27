@@ -1,5 +1,9 @@
 # Condominio Proxmox
 
+![La dashboard di sera: palazzo, casette e stagno](docs/copertina.jpg)
+
+*Esempio con nomi e valori inventati.*
+
 Dashboard in pixel art per un server Proxmox. Il server è un condominio: a colpo d'occhio si vede chi è acceso, chi è sotto sforzo e quanta rete passa.
 
 La dashboard legge soltanto: non può avviare, fermare o modificare nulla.
