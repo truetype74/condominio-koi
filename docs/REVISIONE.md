@@ -82,6 +82,6 @@ Ancora da generalizzare:
 | Sintassi degli script | `bash -n` su `installa.sh`, `aggiorna.sh`, `avvia.sh`; parser PowerShell su `server.ps1`, `installa-windows.ps1`, `tests/test_server.ps1` |
 | Installazione su un server vero, nodo singolo | riuscita il 26 dicembre 2026 |
 | Aggiornamento dello stesso server | riuscito il 27 dicembre 2026: stesso nodo, stessi stati, nessun falso allarme subito dopo |
-| Accesso esterno | verificato il 28 dicembre 2026 su LXC di prova via ZeroTier `10.147.20.247:8787` e Caddy su VPS con certificato Let's Encrypt: `https://condominio.example.com/` risponde `200`, `/api/state` senza sessione `401` con `X-Condominio-Accesso: 1`, `HEAD` rimosso l'errore `501` |
+| Accesso esterno | verificato il 28 dicembre 2026 su un LXC di prova via ZeroTier `10.147.20.20:8787` e Caddy su VPS con certificato Let's Encrypt: `https://condominio.example.com/` risponde `200`, `/api/state` senza sessione `401` con `X-Condominio-Accesso: 1`, `HEAD` rimosso l'errore `501` |
 
 Non provati: una caduta vera e un arresto fallito su un server, un cluster con più nodi, versioni di Proxmox diverse da quella usata, reti senza DHCP, Windows con PowerShell 5.1 su una macchina reale.
