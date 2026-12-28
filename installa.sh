@@ -140,7 +140,7 @@ Sto per creare:
   utente $UTENTE con un token in sola lettura (ruolo PVEAuditor)
 
 Subito dopo ti chiederò come vuoi raggiungere la dashboard
-(solo locale, rete di casa, ZeroTier o Caddy) e imposterò la password.
+(solo locale, LAN, Caddy, ZeroTier, Tailscale o modalità manuale) e imposterò la password.
 RIEPILOGO
   local r
   read -r -p "Procedo? [s/N] " r; [ "$r" = s ] || [ "$r" = S ] || { echo "Non ho creato nulla."; exit 0; }
@@ -229,7 +229,7 @@ except Exception as e:
   case "$ASCOLTO" in
     locale)
       echo "  Backend in ascolto solo in locale dentro l'LXC: http://127.0.0.1:$PORTA/"
-      echo "  Per l'accesso da fuori usa ZeroTier (opzione 3 del wizard) oppure Caddy sull'LXC che inoltra a 127.0.0.1:$PORTA."
+      echo "  Per l'accesso da fuori: Caddy locale (opzione 3), ZeroTier (4), Tailscale (5/6) oppure modalità manuale (7) nel wizard."
       ;;
     rete)
       echo "  Apri: http://$INDIRIZZO:$PORTA/ (la password è quella appena impostata)"
@@ -240,10 +240,10 @@ except Exception as e:
   esac
   if [ -n "$NOME_PRIVATO" ]; then
     echo "  Nome ammesso nel controllo Host: $NOME_PRIVATO"
-    echo "  Se usi un proxy, verifica che sia lui a inoltrare verso 127.0.0.1:$PORTA."
+    echo "  Se usi un proxy (Caddy o Tailscale Serve), verifica che inoltri verso 127.0.0.1:$PORTA."
   fi
   if [ "$ASCOLTO" = locale ] && [ -n "$NOME_PRIVATO" ]; then
-    echo "  Ricorda: il backend è in locale, quindi Caddy deve girare nella stessa macchina (LXC)."
+    echo "  Ricorda: il backend è in locale, quindi Caddy o Tailscale Serve devono girare nella stessa macchina (LXC)."
   fi
 }
 

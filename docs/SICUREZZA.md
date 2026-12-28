@@ -22,11 +22,13 @@ Se la ascolti su `rete`, il collegamento è HTTP non cifrato: sulla LAN è accet
 
 Da esterno servono **password obbligatoria e HTTPS**:
 
-- **Consigliato: ZeroTier + Caddy su un altro server (per esempio un VPS).** Il backend ascolta solo sul suo indirizzo ZeroTier (`10.147.20.x` nella rete `casa`), Caddy pubblica la dashboard con HTTPS e la raggiunge dentro ZeroTier. `fidati_proxy: true`, dominio pubblico in `nomi`, password e TOTP.
-- **Caddy con dominio e HTTPS.** Il backend ascolta solo su `127.0.0.1`; Caddy pubblica solo la dashboard con certificato valido. Aggiungere il dominio a `nomi`, `fidati_proxy: true`, password e TOTP consigliato.
+- **ZeroTier + Caddy su un altro server (per esempio un VPS).** Il backend ascolta solo sul suo indirizzo ZeroTier (`10.147.20.x` nella rete `casa`), Caddy pubblica la dashboard con HTTPS e la raggiunge dentro ZeroTier. `fidati_proxy: true`, dominio pubblico in `nomi`, password e TOTP.
+- **Caddy con dominio e HTTPS sulla stessa macchina.** Il backend ascolta solo su `127.0.0.1`; Caddy pubblica solo la dashboard con certificato valido. Aggiungere il dominio a `nomi`, `fidati_proxy: true`, password e TOTP.
+- **Tailscale (se già installato):** con Tailscale Serve sulla stessa macchina il backend resta in `locale` e il nome `*.ts.net` va in `nomi`; con Caddy su un altro server il backend ascolta solo sull'IP `100.x.y.z`. In entrambi i casi `fidati_proxy: true`, password e TOTP.
+- **Altro / manuale:** il wizard lascia scegliere `ascolto`, `fidati_proxy` e `nomi` e avvisa l'utente esperto. TLS va terminato da un reverse proxy o tunnel, mai esponendo il backend HTTP in chiaro.
 - **Non esporre** l'API di Proxmox (porta 8006), il token Proxmox o il backend HTTP in chiaro su internet.
 - **Cloudflare Tunnel** è un'alternativa facile, ma i dati passano da Cloudflare; meglio abbinarci Cloudflare Access.
-- `fidati_proxy: true` va usato solo se il proxy è locale o su un canale fidato come ZeroTier: abilita `X-Forwarded-For` e `X-Forwarded-Proto`.
+- `fidati_proxy: true` va usato solo se il proxy è locale o su un canale fidato come ZeroTier o Tailscale: abilita `X-Forwarded-For` e `X-Forwarded-Proto`.
 
 Guida operativa in [CONFIGURAZIONE.md](CONFIGURAZIONE.md).
 

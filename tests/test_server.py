@@ -215,10 +215,20 @@ c = prova_configura(["", "2", "n"])
 assert c["ascolto"] == "rete" and c["nomi"] == [] and "fidati_proxy" not in c
 assert c["token"] == "u@pve!d=abc" and s.verifica_password("segreta123", c["accesso"]["password"])
 assert not c["accesso"].get("totp")
-c = prova_configura(["", "3", "10.147.20.20", "condominio.example.com", "n"])
+c = prova_configura(["", "3", "condominio.example.com", "n"])
+assert c["ascolto"] == "locale" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
+assert s.verifica_password("segreta123", c["accesso"]["password"])
+c = prova_configura(["", "4", "10.147.20.20", "condominio.example.com", "n"])
 assert c["ascolto"] == "10.147.20.20" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
-c = prova_configura(["", "4", "condominio.example.com", "n"])
-assert c["ascolto"] == "locale" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
+c = prova_configura(["", "5", "100.64.0.10", "condominio.example.com", "n"])
+assert c["ascolto"] == "100.64.0.10" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
+assert s.verifica_password("segreta123", c["accesso"]["password"])
+c = prova_configura(["", "6", "casa.tail1234.ts.net", "n"])
+assert c["ascolto"] == "locale" and c["fidati_proxy"] is True and c["nomi"] == ["casa.tail1234.ts.net"]
+assert s.verifica_password("segreta123", c["accesso"]["password"])
+c = prova_configura(["", "7", "10.147.20.30", "s", "condominio.example.com, altro.example.com", "n"])
+assert c["ascolto"] == "10.147.20.30" and c["fidati_proxy"] is True
+assert c["nomi"] == ["condominio.example.com", "altro.example.com"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
 print("tutte le prove superate")

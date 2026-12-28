@@ -17,6 +17,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import struct
@@ -600,6 +601,90 @@ def _nuova_password():
             raise SystemExit("Configurazione annullata.")
 
 
+
+_RETI_PRIVATE = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+_RETE_TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _chiedi_ip(domanda, reti, errore, predefinito=""):
+    while True:
+        valore = _testo(domanda, predefinito).strip()
+        try:
+            ip = ipaddress.ip_address(valore)
+            if ip.version == 4 and any(ip in rete for rete in reti):
+                return valore
+        except ValueError:
+            pass
+        print(errore)
+
+
+def _chiedi_host(domanda):
+    while True:
+        nome = _testo(domanda).strip().lower()
+        if re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", nome) and ".." not in nome:
+            return nome
+        print("Nome non valido: usa solo lettere, cifre, punti e trattini.")
+
+
+def _guida_accesso(cfg, scelta, tailscale_ok=True):
+    """Istruzioni per l'utente esperto, diverse per ogni modo di esposizione."""
+    dominio = (cfg.get("nomi") or ["condominio.example.com"])[0]
+    ascolto = cfg.get("ascolto", "locale")
+    porta = cfg.get("porta", 8787)
+    if scelta == "3":
+        print("\nProssimi passi (Caddy/HTTPS sulla stessa macchina):")
+        print(f"  {dominio} {{")
+        print(f"      reverse_proxy 127.0.0.1:{porta}")
+        print("  }")
+        print(f"  - Il backend ascolta solo su 127.0.0.1:{porta}; Caddy deve girare sulla stessa macchina.")
+        print("  - Porte 80/443 raggiungibili da internet e DNS del dominio verso questo IP; Caddy emette l'HTTPS.")
+        print("  - Se Caddy gira in Docker, un container in rete bridge non vede 127.0.0.1: usa network_mode: host.")
+        print("  - Non aprire 8787 né la 8006 di Proxmox e non inoltrare il token Proxmox.")
+    elif scelta == "4":
+        print("\nProssimi passi (Caddy su un altro server via ZeroTier):")
+        print(f"  {dominio} {{")
+        print(f"      reverse_proxy {ascolto}:{porta}")
+        print("  }")
+        print("  - Installa ZeroTier su backend e server Caddy, esegui `zerotier-cli join ID_RETE` e autorizza i nodi (es. in ztncui).")
+        print(f"  - Il backend ascolta solo su {ascolto}: verifica dal server Caddy")
+        print(f"      curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state   # deve dare 401")
+        print("  - Se Caddy è in Docker e non raggiunge l'IP ZeroTier, usa network_mode: host.")
+        print("  - Su Linux, se il backend parte prima di ZeroTier, crea un drop-in systemd con After=zerotier-one.service.")
+        print("  - Non aprire 8787 né la 8006: il traffico passa dentro ZeroTier; limitabile con le flow rules.")
+    elif scelta == "5":
+        if not tailscale_ok:
+            print("\nAvviso: il comando `tailscale` non risulta installato su questa macchina: installalo e avvia `tailscale up`.")
+        print("\nProssimi passi (Caddy su un altro server via Tailscale):")
+        print(f"  {dominio} {{")
+        print(f"      reverse_proxy {ascolto}:{porta}")
+        print("  }")
+        print("  - Installa Tailscale su backend e server Caddy, accedi allo stesso tailnet; sul backend `tailscale ip -4` deve dare l'IP configurato.")
+        print(f"  - Verifica dal server Caddy: curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state (deve dare 401).")
+        print("  - Se Caddy è in Docker e non raggiunge l'IP Tailscale, usa network_mode: host.")
+        print("  - Non aprire 8787 né la 8006: il traffico passa dentro Tailscale; limita le ACL alla porta 8787.")
+    elif scelta == "6":
+        if not tailscale_ok:
+            print("\nAvviso: il comando `tailscale` non risulta installato su questa macchina: installalo e avvia `tailscale up`.")
+        print("\nProssimi passi (Tailscale Serve sulla stessa macchina):")
+        print(f"  - Installa/avvia Tailscale su questa macchina (`tailscale up`) e accedi al tuo tailnet.")
+        print(f"  - Esponi il backend locale: tailscale serve --bg {porta}")
+        print("  - `tailscale serve status` mostra l'URL HTTPS: il suo nome host deve essere esattamente")
+        print(f"    {dominio} (altrimenti correggi `nomi` in configurazione o usa quel nome).")
+        print(f"  - Il backend resta in locale su 127.0.0.1:{porta}; non aprire porte sul router.")
+        print("  - Non esporre 8006 di Proxmox né il token; limita l'accesso con le ACL del tailnet.")
+    elif scelta == "7":
+        print("\nModalità esperto: prosegui con la tua configurazione.")
+        print(f"  - ascolto: {ascolto}" + (" (solo 127.0.0.1)" if ascolto == "locale" else ""))
+        print(f"  - fidati_proxy: {'true' if cfg.get('fidati_proxy') else 'false'}")
+        print(f"  - nomi: {', '.join(cfg.get('nomi') or []) or '(solo IP e nomi locali)'}")
+        print("  - Metti davanti un reverse proxy HTTPS (Caddy, nginx, Traefik), una VPN o un tunnel: termina qui TLS e inoltra al backend.")
+        print(f"  - Se il proxy è su un'altra macchina, raggiungi il backend solo via VPN o firewall, mai in HTTP su internet.")
+        print("  - fidati_proxy: true solo se il proxy è fidato e invia X-Forwarded-For e X-Forwarded-Proto; altrimenti lascialo false.")
+        print("  - Ogni nome pubblico deve stare in `nomi`, altrimenti il controllo Host risponde 403.")
+        print("  - Non esporre 8006 di Proxmox né il token Proxmox e non aprire 8787 in chiaro.")
+        print("  - Dopo ogni modifica a config.json riavvia il backend (su LXC: systemctl restart condominio).")
+
+
 def configura(percorso):
     """Wizard di configurazione iniziale, condiviso da Linux desktop e LXC."""
     print("=== Condominio Koi - configurazione ===")
@@ -669,16 +754,19 @@ def configura(percorso):
             break
 
     print("\nDove vuoi aprire la dashboard?")
+    tailscale_ok = shutil.which("tailscale") is not None
     print("  1) Solo questo computer (127.0.0.1)")
     print("  2) Rete di casa / LAN (serve la password)")
-    print("  3) Da fuori con ZeroTier e Caddy su un altro server (serve la password)")
-    print("  4) Da fuori con Caddy/HTTPS su questa macchina (serve la password)")
+    print("  3) Caddy/HTTPS sulla stessa macchina (serve la password)")
+    print("  4) Caddy su un altro server, collegato via ZeroTier (serve la password)")
+    print("  5) Caddy su un altro server, collegato via Tailscale (serve la password)")
+    print("  6) Tailscale Serve sulla stessa macchina" + ("" if tailscale_ok else " [Tailscale non risulta installato]") + " (serve la password)")
+    print("  7) Altro / configurazione manuale (esperto: proxy, VPN o tunnel scelto da te)")
     while True:
         scelta = _testo("Scelta", "1")
-        if scelta in ("1", "2", "3", "4"):
+        if scelta in ("1", "2", "3", "4", "5", "6", "7"):
             break
         print("Scelta non valida.")
-    password_obbligatoria = scelta in ("2", "3", "4")
     cfg.pop("fidati_proxy", None)
     if scelta == "1":
         cfg["ascolto"] = "locale"
@@ -692,27 +780,73 @@ def configura(percorso):
         cfg["nomi"] = []
         vuole_password = True
     elif scelta == "3":
+        cfg["ascolto"] = "locale"
         cfg["fidati_proxy"] = True
-        reti_zt = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+        cfg["nomi"] = [_chiedi_host("Dominio pubblico (es. condominio.example.com)")]
+        vuole_password = True
+    elif scelta == "4":
+        cfg["fidati_proxy"] = True
+        cfg["ascolto"] = _chiedi_ip(
+            "Indirizzo ZeroTier di questa macchina (es. 10.147.20.20)",
+            _RETI_PRIVATE,
+            "Deve essere un indirizzo IPv4 privato della rete ZeroTier (es. 10.147.20.x).",
+        )
+        cfg["nomi"] = [_chiedi_host("Dominio pubblico (es. condominio.example.com)")]
+        vuole_password = True
+    elif scelta == "5":
+        if not tailscale_ok:
+            print("Avviso: Tailscale non risulta installato; il wizard salva comunque la configurazione.")
+        cfg["fidati_proxy"] = True
+        cfg["ascolto"] = _chiedi_ip(
+            "Indirizzo Tailscale di questa macchina (es. 100.64.0.10)",
+            (_RETE_TAILSCALE,),
+            "Deve essere un indirizzo Tailscale IPv4 (100.64.0.0/10).",
+        )
+        cfg["nomi"] = [_chiedi_host("Dominio pubblico (es. condominio.example.com)")]
+        vuole_password = True
+    elif scelta == "6":
+        if not tailscale_ok:
+            print("Avviso: Tailscale non risulta installato; il wizard salva comunque la configurazione.")
+        cfg["ascolto"] = "locale"
+        cfg["fidati_proxy"] = True
+        cfg["nomi"] = [_chiedi_host("Nome completo Tailscale (es. condominio.tail1234.ts.net)")]
+        vuole_password = True
+    else:
+        print("\nModalità esperto: imposta tu proxy, VPN o tunnel davanti al backend.")
+        print("  ascolto: 'locale' (127.0.0.1), 'rete' (tutte le interfacce) oppure un IP esplicito.")
         while True:
-            ip_zt = _testo("Indirizzo ZeroTier di questa macchina (es. 10.147.20.20)").strip()
+            ascolto = _testo("Ascolto (locale, rete oppure IP)", "locale").strip().lower()
+            if ascolto in ("locale", "rete"):
+                break
             try:
-                ip = ipaddress.ip_address(ip_zt)
-                if ip.version == 4 and any(ip in rete for rete in reti_zt):
+                ip = ipaddress.ip_address(ascolto)
+                if ip.version == 4:
+                    ascolto = str(ip)
                     break
             except ValueError:
                 pass
-            print("Deve essere un indirizzo IPv4 privato della rete ZeroTier (es. 10.147.20.x).")
-        cfg["ascolto"] = ip_zt
-        dominio = _testo("Dominio pubblico (es. condominio.example.com)").lower()
-        cfg["nomi"] = [dominio] if dominio else []
-        vuole_password = True
-    else:
-        cfg["ascolto"] = "locale"
-        cfg["fidati_proxy"] = True
-        dominio = _testo("Dominio pubblico (es. condominio.example.com)").lower()
-        cfg["nomi"] = [dominio] if dominio else []
-        vuole_password = True
+            print("Valore non valido: locale, rete oppure un indirizzo IPv4.")
+        cfg["ascolto"] = ascolto
+        if _chiedi("Davanti c'è un proxy fidato (Caddy, reverse proxy o tunnel sulla stessa macchina o via VPN)?", False):
+            cfg["fidati_proxy"] = True
+        grezzi = _testo("Nomi host pubblici accettati, separati da virgola (vuoto = solo IP e nomi locali)", "")
+        nomi = []
+        for n in grezzi.split(","):
+            n = n.strip().lower()
+            if not n:
+                continue
+            if re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", n) and ".." not in n:
+                nomi.append(n)
+            else:
+                print(f"  ignoro nome non valido: {n}")
+        cfg["nomi"] = nomi
+        if ascolto == "locale":
+            vuole_password = _chiedi("Vuoi una password anche in locale?", bool(accesso.get("password")))
+            if not vuole_password and accesso.get("password"):
+                if _chiedi("Elimino la password attuale?", False):
+                    accesso.pop("password", None)
+        else:
+            vuole_password = True
 
     if vuole_password:
         if accesso.get("password"):
@@ -737,17 +871,9 @@ def configura(percorso):
     print(f"\nConfigurazione salvata in {percorso}")
     print(f"  ascolto: {cfg.get('ascolto')}" + (" (dietro proxy fidato)" if cfg.get("fidati_proxy") else ""))
     print(f"  password: {'sì' if accesso.get('password') else 'no'}" + (f", TOTP: sì" if accesso.get("totp") else ""))
-    if scelta == "3":
-        print("\nProssimo passo: sul server esterno con Caddy, raggiungibile via ZeroTier, per esempio")
-        print(f"  {cfg['nomi'][0] if cfg['nomi'] else 'condominio.example.com'} {{")
-        print(f"      reverse_proxy {cfg['ascolto']}:8787")
-        print("  }")
-        print("Il backend ascolta solo sull'indirizzo ZeroTier; Caddy e il backend devono stare nella stessa rete ZeroTier.")
-    elif scelta == "4":
-        print("\nProssimo passo: Caddy davanti al backend, per esempio")
-        print(f"  {cfg['nomi'][0] if cfg['nomi'] else 'condominio.example.com'} {{")
-        print("      reverse_proxy 127.0.0.1:8787")
-        print("  }")
+    _guida_accesso(cfg, scelta, tailscale_ok)
+    if scelta in ("1", "2"):
+        print("\nPer cambiare in seguito: server.py --configura /etc/condominio/config.json")
     return cfg
 
 

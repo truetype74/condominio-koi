@@ -73,12 +73,13 @@ Non c'è recupero via web (di proposito). Dal computer dove gira il backend:
 - **Certificato Proxmox rinnovato:** aggiornare `impronta` in `config.json` (o rifare la configurazione) e riavviare. Il backend si rifiuta di partire con l'impronta sbagliata.
 - **Certificato HTTPS esterno (Caddy):** lo rinnova Caddy; il backend non lo vede.
 
-## Dietro un proxy (Caddy, anche su un altro server via ZeroTier)
+## Dietro un proxy o una VPN (Caddy, Tailscale, ZeroTier)
 
-- Con Caddy sulla stessa macchina il backend ascolta in locale (`"ascolto": "locale"`); con Caddy su un altro server ascolta solo sull'IP ZeroTier (`"ascolto": "10.147.20.20"`).
-- Mettere `"fidati_proxy": true` **solo** quando il proxy gira sulla stessa macchina o su un canale fidato: abilita `X-Forwarded-For` (limite tentativi per IP reale) e `X-Forwarded-Proto` (cookie `Secure`).
-- Aggiungere il nome pubblico esatto a `"nomi"` (es. `condominio.example.com`), altrimenti il controllo Host risponde 403.
+- Caddy sulla stessa macchina o Tailscale Serve: `"ascolto": "locale"`; Caddy su un altro server via ZeroTier/Tailscale: ascolta solo sull'IP VPN (`"ascolto": "10.147.20.20"` oppure `"100.x.y.z"`).
+- Mettere `"fidati_proxy": true` **solo** quando il proxy gira sulla stessa macchina o su un canale fidato (ZeroTier/Tailscale): abilita `X-Forwarded-For` (limite tentativi per IP reale) e `X-Forwarded-Proto` (cookie `Secure`).
+- Aggiungere il nome pubblico esatto a `"nomi"` (es. `condominio.example.com` o `<nome>.ts.net`), altrimenti il controllo Host risponde 403.
 - Se cambia il dominio, aggiornare `nomi`. Non esporre mai la porta 8006 di Proxmox.
+- Modalità manuale (opzione 7): l'utente esperto sceglie `ascolto`, `fidati_proxy` e `nomi`; il wizard stampa le avvertenze su TLS, proxy e VPN. Dopo ogni modifica riavvia il servizio.
 
 ## Diagnosi dei problemi
 

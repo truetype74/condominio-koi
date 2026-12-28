@@ -49,11 +49,11 @@ scp -r condominio root@IP_DEL_SERVER:/root/
 ssh -t root@IP_DEL_SERVER bash /root/condominio/installa.sh
 ```
 
-L'installatore LXC mostra un riepilogo e chiede conferma; poi crea un piccolo LXC Debian e un utente Proxmox in sola lettura. In entrambi i casi un wizard chiede come raggiungere la dashboard (solo locale, LAN, ZeroTier con Caddy su un altro server o Caddy sulla stessa macchina) e imposta password, TOTP e token API.
+L'installatore LXC mostra un riepilogo e chiede conferma; poi crea un piccolo LXC Debian e un utente Proxmox in sola lettura. In entrambi i casi un wizard chiede come raggiungere la dashboard (solo locale, LAN, Caddy sulla stessa macchina, Caddy via ZeroTier o Tailscale, Tailscale Serve oppure modalità manuale per esperti) e imposta password, TOTP e token API.
 
 Su Windows si usa `installa-windows.ps1` direttamente dal PC, senza Python e senza LXC. La [guida](LEGGIMI.md) spiega installazione, aggiornamenti e rimozione; [CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) le opzioni di accesso.
 
-> Senza password la pagina è visibile a chiunque sia nella rete. Per l'accesso da fuori servono password e HTTPS (ZeroTier con Caddy su un altro server oppure Caddy locale): vedi [SICUREZZA.md](docs/SICUREZZA.md).
+> Senza password la pagina è visibile a chiunque sia nella rete. Per l'accesso da fuori servono password e HTTPS (Caddy, ZeroTier, Tailscale o configurazione manuale guidata dal wizard): vedi [SICUREZZA.md](docs/SICUREZZA.md).
 
 ### Su quali server funziona
 
@@ -81,7 +81,7 @@ Finora è stata provata su un solo server, con un nodo. In un cluster mostra sol
 ## Documentazione
 
 - [Guida all'uso](LEGGIMI.md): installare, aggiornare, rimuovere
-- [Configurazione](docs/CONFIGURAZIONE.md): chiavi di `config.json`, password, TOTP, token API, accesso da fuori (ZeroTier/Caddy)
+- [Configurazione](docs/CONFIGURAZIONE.md): chiavi di `config.json`, password, TOTP, token API, accesso da fuori (Caddy, ZeroTier, Tailscale o manuale)
 - [Manutenzione](docs/MANUTENZIONE.md): aggiornamenti, backup, recupero password, diagnosi, come aggiungere opzioni
 - [Architettura](docs/ARCHITETTURA.md): come funziona, formato dei dati, come modificarla
 - [Sicurezza](docs/SICUREZZA.md): permessi, token, password, accesso esterno

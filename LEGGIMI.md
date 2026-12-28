@@ -15,8 +15,8 @@ bash installa.sh --lxc        # solo host Proxmox (root)
 In entrambi i casi un wizard chiede:
 
 1. indirizzo di Proxmox, ID e segreto del token (saltato se già configurato);
-2. dove aprire la dashboard: solo questo computer, rete di casa, ZeroTier con Caddy su un altro server oppure Caddy sulla stessa macchina;
-3. password (obbligatoria per LAN, ZeroTier e Caddy) e, se vuoi, codice TOTP a 6 cifre.
+2. dove aprire la dashboard: solo questo computer, rete di casa, Caddy sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve (se installato) oppure Altro/manuale per l'utente esperto;
+3. password (obbligatoria per LAN e accesso esterno) e, se vuoi, codice TOTP a 6 cifre.
 
 ### Desktop Linux
 
@@ -31,7 +31,7 @@ Serve Python 3.9 o successivo, nessuna dipendenza aggiuntiva. L'installatore cop
 
 Per scegliere disco o rete dell'LXC: `STORAGE=local-zfs BRIDGE=vmbr1 bash installa.sh --lxc`. Il numero dell'LXC è mostrato nel riepilogo finale.
 
-Da fuori casa non esporla mai in HTTP: usa ZeroTier con Caddy su un altro server oppure Caddy con HTTPS sulla stessa macchina. Tutte le opzioni, password, TOTP, token API e nomi consentiti sono in [docs/CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) e [docs/SICUREZZA.md](docs/SICUREZZA.md).
+Da fuori casa non esporla mai in HTTP: il wizard propone Caddy/HTTPS sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve (se installato) e una modalità manuale per l'utente esperto, con le avvertenze per ogni caso. Dettagli, password, TOTP, token API e nomi consentiti in [docs/CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) e [docs/SICUREZZA.md](docs/SICUREZZA.md).
 
 ### Aggiornare su Linux
 
@@ -96,7 +96,7 @@ Il token di Proxmox si crea in Proxmox:
 2. Datacenter > Permessi > Token API > Aggiungi: utente `condominio@pve`, ID `dashboard`. Copia il segreto, si vede una volta sola.
 3. Datacenter > Permessi > Aggiungi, due volte (permesso utente e permesso token API): percorso `/`, ruolo `PVEAuditor`.
 
-Per la rete di casa (opzione 2) servono i privilegi di amministratore per `netsh http add urlacl` e la regola del firewall; se lo script non è elevato, stampa i due comandi da eseguire. Per Caddy sulla stessa macchina il backend resta in locale; per ZeroTier ascolta sull'IP ZeroTier.
+Per la rete di casa (opzione 2) servono i privilegi di amministratore per `netsh http add urlacl` e la regola del firewall; se lo script non è elevato, stampa i due comandi da eseguire. Per Caddy sulla stessa macchina o Tailscale Serve il backend resta in locale; per ZeroTier o Tailscale con Caddy su un altro server ascolta solo sull'IP della VPN. La scelta 7 (esperto) chiede ascolto, proxy fidato e nomi host e stampa le avvertenze.
 
 Dopo l'installazione si usa `%LOCALAPPDATA%\Programs\CondominioKoi\Avvia.cmd`. Per cambiare dati: `Avvia.cmd -Riconfigura`; per impostare una password: `Avvia.cmd -ImpostaPassword`; per un token API: `Avvia.cmd -TokenApi nome`.
 
