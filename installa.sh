@@ -240,10 +240,11 @@ except Exception as e:
   esac
   if [ -n "$NOME_PRIVATO" ]; then
     echo "  Nome ammesso nel controllo Host: $NOME_PRIVATO"
-    echo "  Se usi un proxy (Caddy o Tailscale Serve), verifica che inoltri verso 127.0.0.1:$PORTA."
-  fi
-  if [ "$ASCOLTO" = locale ] && [ -n "$NOME_PRIVATO" ]; then
-    echo "  Ricorda: il backend è in locale, quindi Caddy o Tailscale Serve devono girare nella stessa macchina (LXC)."
+    if [ "$ASCOLTO" = locale ]; then
+      echo "  Il backend è in locale: Caddy o Tailscale Serve devono girare nella stessa macchina (LXC) e inoltrare verso 127.0.0.1:$PORTA."
+    else
+      echo "  Il backend ascolta su $ASCOLTO:$PORTA: Caddy o il proxy deve raggiungere quell'indirizzo (via VPN)."
+    fi
   fi
 }
 

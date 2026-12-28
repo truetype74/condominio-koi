@@ -75,7 +75,13 @@ Assert-Uguale 'token casuali diversi' ([Sicurezza]::TokenCasuale() -ne [Sicurezz
 $script:cfg = [pscustomobject]@{ nomi = @('condominio.example.com') }
 Assert-Uguale 'host esterno rifiutato' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = 'evil.example' })) $false
 Assert-Uguale 'host configurato ammesso' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = 'condominio.example.com' })) $true
+Assert-Uguale 'host configurato con porta ammesso' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = 'condominio.example.com:8787' })) $true
+Assert-Uguale 'host esterno con porta rifiutato' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = 'evil.example:8787' })) $false
 Assert-Uguale 'host IP ammesso' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = '192.168.1.5' })) $true
+Assert-Uguale 'host IP con porta ammesso' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = '192.168.1.5:8787' })) $true
+Assert-Uguale 'host IPv6 ammesso' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = '[fe80::1]:8787' })) $true
+Assert-Uguale 'localhost con porta ammesso' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = 'localhost:8787' })) $true
+Assert-Uguale 'host vuoto rifiutato' (Test-HostAmmesso ([pscustomobject]@{ UserHostName = '' })) $false
 $script:passwordHash = $hash; $script:totpSegreto = ''; $script:tentativiMax = 2; $script:bloccoSec = 60; $script:sessioneSec = 3600
 $script:tentativiErrati = @{}; $script:sessioni = @{}
 $token = (Test-Credenziali '10.0.0.1' 'segreta' '').token

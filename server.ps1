@@ -516,9 +516,13 @@ function Test-Credenziali([string]$ip, [string]$password, [string]$codice) {
 }
 
 function Test-HostAmmesso($richiesta) {
-  $h = [string]$richiesta.UserHostName
+  $grezzo = [string]$richiesta.UserHostName
+  if (-not $grezzo) { return $false }
+  # UserHostName può contenere la porta (es. dominio:8787): si tiene solo il nome host
+  $u = $null
+  if (-not [Uri]::TryCreate("http://$grezzo/", [UriKind]::Absolute, [ref]$u) -or -not $u) { return $false }
+  $h = $u.Host.ToLowerInvariant().Trim([char[]]'[]')
   if (-not $h) { return $false }
-  $h = $h.ToLowerInvariant().Trim([char[]]'[]')
   if ($h -eq 'localhost') { return $true }
   $ind = [Net.IPAddress]::Any
   if ([Net.IPAddress]::TryParse($h, [ref]$ind)) { return $true }
@@ -581,7 +585,7 @@ try {
     try {
       $metodo = $x.Request.HttpMethod
       $percorso = $x.Request.Url.AbsolutePath
-      if ($ascolto -ne 'locale' -and -not (Test-HostAmmesso $x.Request)) {
+      if (-not (Test-HostAmmesso $x.Request)) {
         Send-Risposta $x 403 'text/plain; charset=utf-8' ''
       } elseif ($metodo -eq 'GET' -or $metodo -eq 'HEAD') {
         if ($percorso -eq '/') {

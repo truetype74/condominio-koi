@@ -9,7 +9,7 @@
 - **LXC senza privilegi**, con un servizio che non può acquisirne.
 - **Accesso da altri siti:** il backend risponde solo a indirizzi IP e nomi di rete locale, più gli eventuali nomi elencati in `nomi`. Così un sito esterno non può leggere i dati passando dal tuo browser.
 - **Password, sessioni e token API:** attivabili con la sezione `accesso` di `config.json`. Password salvata come hash PBKDF2-HMAC-SHA256 con sale (`600000` iterazioni), cookie di sessione `HttpOnly` + `SameSite=Strict` (+ `Secure` dietro HTTPS), logout, blocco temporaneo dopo troppi tentativi, token API in sola lettura salvati solo come hash.
-- **TOTP facoltativo:** codice a 6 cifre (RFC 6238) per il secondo fattore.
+- **TOTP facoltativo:** codice a 6 cifre (RFC 6238) per il secondo fattore. Il segreto Base32 è salvato in `config.json` (da proteggere come il token Proxmox), non in un hash.
 - **CSRF:** le richieste POST richiedono l'header `X-Richiesta: koi` e corpo JSON; il cookie è `SameSite=Strict`.
 
 ## Se la usi solo in rete locale
@@ -24,8 +24,9 @@ Da esterno servono **password obbligatoria e HTTPS**:
 
 - **ZeroTier + Caddy su un altro server (per esempio un VPS).** Il backend ascolta solo sul suo indirizzo ZeroTier (`10.147.20.x` nella rete `casa`), Caddy pubblica la dashboard con HTTPS e la raggiunge dentro ZeroTier. `fidati_proxy: true`, dominio pubblico in `nomi`, password e TOTP.
 - **Caddy con dominio e HTTPS sulla stessa macchina.** Il backend ascolta solo su `127.0.0.1`; Caddy pubblica solo la dashboard con certificato valido. Aggiungere il dominio a `nomi`, `fidati_proxy: true`, password e TOTP.
-- **Tailscale (se già installato):** con Tailscale Serve sulla stessa macchina il backend resta in `locale` e il nome `*.ts.net` va in `nomi`; con Caddy su un altro server il backend ascolta solo sull'IP `100.x.y.z`. In entrambi i casi `fidati_proxy: true`, password e TOTP.
+- **Tailscale:** con Tailscale Serve sulla stessa macchina il backend resta in `locale` e il nome `*.ts.net` va in `nomi`; con Caddy su un altro server il backend ascolta solo sull'IP `100.x.y.z`. In entrambi i casi `fidati_proxy: true`, password e TOTP. Il wizard segnala se Tailscale non risulta installato.
 - **Altro / manuale:** il wizard lascia scegliere `ascolto`, `fidati_proxy` e `nomi` e avvisa l'utente esperto. TLS va terminato da un reverse proxy o tunnel, mai esponendo il backend HTTP in chiaro.
+- **Caddy in Docker:** un container in rete bridge non vede gli IP della VPN (ZeroTier o Tailscale); se non lo raggiunge, usa `network_mode: host`.
 - **Non esporre** l'API di Proxmox (porta 8006), il token Proxmox o il backend HTTP in chiaro su internet.
 - **Cloudflare Tunnel** è un'alternativa facile, ma i dati passano da Cloudflare; meglio abbinarci Cloudflare Access.
 - `fidati_proxy: true` va usato solo se il proxy è locale o su un canale fidato come ZeroTier o Tailscale: abilita `X-Forwarded-For` e `X-Forwarded-Proto`.
@@ -46,7 +47,7 @@ La dashboard smette di leggere i dati. Per ripartire, crea un nuovo token o rein
 
 ## Cosa non mettere nel repository
 
-- `config.json`, che contiene il token Proxmox e gli hash di password/TOTP/token API;
+- `config.json`, che contiene il token Proxmox, il segreto TOTP e gli hash di password e token API;
 - password, impronte e indirizzi della propria rete;
 - schermate o elenchi con i nomi delle macchine vere, se il repository è pubblico.
 

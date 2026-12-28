@@ -2,8 +2,10 @@
 
 ```
 browser  --ogni 5 s-->  backend (LXC o Windows)  --solo GET-->  API di Proxmox :8006
-         GET /api/state                           token PVEAuditor
+         GET/HEAD /api/state                       token PVEAuditor
 ```
+
+Con l'accesso da fuori casa, tra browser e backend può esserci un reverse proxy HTTPS (per esempio Caddy) o una VPN privata (ZeroTier o Tailscale), come descritto in [CONFIGURAZIONE.md](CONFIGURAZIONE.md).
 
 Il token resta nel backend: il browser riceve soltanto i valori da disegnare.
 
@@ -12,7 +14,7 @@ Il token resta nel backend: il browser riceve soltanto i valori da disegnare.
 Ci sono due versioni equivalenti, che seguono le stesse regole e restituiscono lo stesso JSON:
 
 - `server.py` gira nell'LXC come servizio `condominio`, sulla porta 8787;
-- `server.ps1` gira su Windows e risponde solo su `localhost`.
+- `server.ps1` gira su Windows e per impostazione predefinita risponde solo su `localhost`; con `ascolto` può ascoltare sulla LAN o su un IP specifico (per esempio di una VPN).
 
 **Una modifica alla logica va fatta in entrambi.**
 
@@ -20,8 +22,8 @@ Percorsi serviti:
 
 | Percorso | Metodo | Risposta |
 |---|---|---|
-| `/` | GET | `index.html`, con `<body>` cambiato in `<body data-live>` (contiene la schermata di login) |
-| `/api/state` | GET | lo stato in JSON; richiede sessione o token API se l'accesso è attivo |
+| `/` | GET, HEAD | `index.html`, con `<body>` cambiato in `<body data-live>` (contiene la schermata di login) |
+| `/api/state` | GET, HEAD | lo stato in JSON; richiede sessione o token API se l'accesso è attivo |
 | `/api/login` | POST | `{"password": "...", "codice": "123456"}`; imposta il cookie `koi_sessione` |
 | `/api/logout` | POST | invalida la sessione e cancella il cookie |
 
@@ -104,12 +106,12 @@ Nell'LXC è `/etc/condominio/config.json`:
 | `nodo` | facoltativa; se manca, il nodo che risponde all'indirizzo di `url` |
 | `nomi` | facoltativa, altri nomi host con cui aprire la pagina |
 | `ascolto` | facoltativa: `locale` (127.0.0.1), `rete` (0.0.0.0) o un IP |
-| `fidati_proxy` | facoltativa, `true` solo dietro proxy locale fidato |
+| `fidati_proxy` | facoltativa, `true` solo dietro proxy locale fidato o su canale VPN fidato |
 | `accesso` | facoltativa: password, TOTP, token API, durata sessione, limite tentativi |
 
 Su Windows il file è `%APPDATA%\CondominioKoi\config.json`, con il token cifrato. Su Linux desktop si usa `~/.config/condominio-koi/config.json`.
 
-Comandi di servizio (fuori dall'orario di lavoro del backend): `--password`, `--totp`, `--totp-nuovo`, `--totp-off`, `--token-api NOME`, `--revoca-token NOME`. Su Windows i corrispondenti sono `-ImpostaPassword`, `-DisattivaPassword`, `-Totp`, `-TotpOff`, `-TokenApi NOME`, `-RevocaToken NOME`.
+Comandi di servizio (fuori dall'orario di lavoro del backend): `--password`, `--totp`, `--totp-nuovo`, `--totp-off`, `--token-api NOME [config.json]`, `--revoca-token NOME [config.json]`. Su Windows i corrispondenti sono `-ImpostaPassword`, `-DisattivaPassword`, `-Totp`, `-TotpOff`, `-TokenApi NOME`, `-RevocaToken NOME`.
 
 ## Pagina
 

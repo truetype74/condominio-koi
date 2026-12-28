@@ -7,7 +7,9 @@ Guida per chi mette mano al progetto dopo l'installazione iniziale.
 - `index.html`: pagina unica (grafica, animazione, demo, login). Nessuna libreria esterna.
 - `server.py`: backend Python 3.9+ senza dipendenze, per LXC e desktop Linux.
 - `server.ps1`: backend PowerShell 5.1 per Windows desktop; contiene anche le funzioni di sicurezza C# compilate al volo con `Add-Type`.
+- `Avvia.cmd`: avvio e comandi rapidi su Windows.
 - `installa.sh`: installatore Linux con menu (desktop o host Proxmox/LXC).
+- `aggiorna.sh`: aggiorna un LXC `condominio` esistente, con opzioni per aggiornare anche l'esposizione (`--zerotier`, `--tailscale`, `--caddy`, `--dominio`).
 - `avvia.sh`: avvio sul desktop Linux (apre il browser e tiene acceso il backend).
 - `installa-windows.ps1`: installatore Windows senza Python (copia i file, config, accesso, avvio automatico).
 - `tests/test_server.py` e `tests/test_server.ps1`: prove con un Proxmox finto.
@@ -62,7 +64,7 @@ Chiudere la finestra di `Avvia.cmd`, sostituire `server.ps1` e `index.html`, ria
 
 ## Backup e ripristino
 
-- **Linux/LXC:** copiare `/etc/condominio/config.json` (contiene token Proxmox e hash password/TOTP/token API). Permessi `600`; non metterlo nel repository.
+- **Linux/LXC:** copiare `/etc/condominio/config.json` (contiene il token Proxmox, il segreto TOTP e gli hash di password e token API). Permessi `600`; non metterlo nel repository.
 - **Desktop Linux:** copiare `~/.config/condominio-koi/config.json`.
 - **Windows:** copiare `%APPDATA%\CondominioKoi\config.json`. Il token è cifrato con DPAPI: si può ripristinare solo con lo stesso utente sullo stesso PC (o riconfigurare).
 - Il resto sono solo file del progetto.
@@ -78,7 +80,7 @@ Non c'è recupero via web (di proposito). Dal computer dove gira il backend:
 
 ## Token e certificati
 
-- **Token API:** crearli con `--token-api NOME` / `-TokenApi NOME`, salvarli nel gestore password del client (vengono mostrati una sola volta), revocarli con `--revoca-token NOME` / `-RevocaToken NOME`.
+- **Token API:** crearli con `--token-api NOME [config.json]` / `-TokenApi NOME`, salvarli nel gestore password del client (vengono mostrati una sola volta), revocarli con `--revoca-token NOME [config.json]` / `-RevocaToken NOME`.
 - **Token Proxmox compromesso:** `pveum user token remove condominio@pve dashboard`, poi reinstallare o creare un nuovo token e aggiornare `config.json`.
 - **Certificato Proxmox rinnovato:** aggiornare `impronta` in `config.json` (o rifare la configurazione) e riavviare. Il backend si rifiuta di partire con l'impronta sbagliata.
 - **Certificato HTTPS esterno (Caddy):** lo rinnova Caddy; il backend non lo vede.
@@ -96,6 +98,8 @@ Non c'è recupero via web (di proposito). Dal computer dove gira il backend:
 | Sintomo | Controllo |
 |---|---|
 | 403 su ogni richiesta | `Host` non in `nomi` e non è IP/dominio locale |
+| `501` su `curl -I` | backend vecchio senza supporto `HEAD`: aggiornalo con `aggiorna.sh` |
+| Caddy non raggiunge il backend | dal server Caddy prova `curl http://IP:8787/api/state` (401 atteso); se fallisce controlla ZeroTier/ACL; se funziona dall'host ma non dal container usa `network_mode: host` |
 | 401 su `/api/state` | nessuna sessione valida o token API errato; rifare login |
 | 429 al login | troppi tentativi falliti; attendere o riavviare il backend |
 | Il login non compare | manca la sezione `accesso` con `password` o token API |

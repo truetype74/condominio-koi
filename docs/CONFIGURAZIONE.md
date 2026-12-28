@@ -48,10 +48,7 @@ Le sessioni sono in memoria: dopo un riavvio del backend serve rifare il login. 
 
 La configurazione guidata si avvia con `python3 server.py --configura [percorso]`: chiede Proxmox (se manca), dove esporre la dashboard, password e TOTP facoltativo. La usano `installa.sh`, `installa-windows.ps1` e il primo avvio dell'LXC; si può rilanciare quando serve, conservando quello che già c'è.
 
-Per modifiche singole:
-
-
-Su Linux/LXC (`server.py`), con configurazione predefinita o indicandola come ultimo argomento:
+Per modifiche singole, su Linux/LXC (`server.py`), con configurazione predefinita oppure indicando il percorso come ultimo argomento (per `--token-api` e `--revoca-token` il nome viene prima del percorso facoltativo):
 
 ```bash
 python3 server.py --password              # imposta/cambia password
@@ -61,6 +58,7 @@ python3 server.py --totp-off              # disattiva TOTP
 python3 server.py --token-api nome        # crea un token API (mostrato una volta)
 python3 server.py --revoca-token nome     # revoca il token
 python3 server.py --password /etc/condominio/config.json
+python3 server.py --token-api casa /etc/condominio/config.json
 ```
 
 Dentro l'LXC, se il file è di `condominio`:
@@ -89,23 +87,6 @@ curl -H "Authorization: Bearer IL_TUO_TOKEN" http://127.0.0.1:8787/api/state
 
 ## Percorsi tipici
 
-### 1. Solo questo PC
-
-- Linux desktop: `"ascolto": "locale"`, password facoltativa.
-- Windows: `"ascolto": "locale"` (predefinito), password facoltativa.
-
-### 2. Rete di casa (LAN)
-
-- Linux/LXC: `"ascolto": "rete"` e **password obbligatoria**.
-- Windows: `"ascolto": "rete"`. Per far ascoltare `HttpListener` oltre localhost serve un privilegio o una prenotazione URL, da Amministratore:
-
-```powershell
-netsh http add urlacl url=http://+:8787/ user=NomeUtente
-New-NetFirewallRule -DisplayName "Condominio Koi" -Direction Inbound -LocalPort 8787 -Protocol TCP -Action Allow
-```
-
-## Percorsi tipici
-
 Il wizard di installazione (`installa.sh`, `installa-windows.ps1` o `server.py --configura`) propone queste scelte:
 
 1. solo questo computer;
@@ -113,7 +94,7 @@ Il wizard di installazione (`installa.sh`, `installa-windows.ps1` o `server.py -
 3. Caddy/HTTPS sulla stessa macchina;
 4. Caddy su un altro server via ZeroTier;
 5. Caddy su un altro server via Tailscale;
-6. Tailscale Serve sulla stessa macchina (se Tailscale è già installato);
+6. Tailscale Serve sulla stessa macchina (le opzioni 5 e 6 restano selezionabili anche se `tailscale` non risulta installato, con avviso);
 7. altro / configurazione manuale per l'utente esperto.
 
 ### 1. Solo questo PC
@@ -160,7 +141,18 @@ condominio.example.com {
 }
 ```
 
-**Avvertenze:** verifica dal server Caddy `curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://10.147.20.20:8787/api/state` (deve dare `401`). Se Caddy è in Docker e non raggiunge l'IP ZeroTier, usa `network_mode: host`. Su Linux, se il backend parte prima di ZeroTier, aggiungi un drop-in systemd con `After=zerotier-one.service`. Non aprire 8787 (né 8006): il traffico passa dentro ZeroTier e puoi limitarlo con le flow rules.
+**Avvertenze:** verifica dal server Caddy `curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://10.147.20.20:8787/api/state` (deve dare `401`). Se Caddy è in Docker e non raggiunge l'IP ZeroTier, usa `network_mode: host`. Su Linux, se il backend parte prima di ZeroTier, aggiungi un drop-in systemd:
+
+```ini
+# /etc/systemd/system/condominio.service.d/10-zerotier.conf
+[Unit]
+After=zerotier-one.service
+Wants=zerotier-one.service
+```
+
+Poi `systemctl daemon-reload && systemctl restart condominio`. Non aprire 8787 (né 8006): il traffico passa dentro ZeroTier e puoi limitarlo con le flow rules.
+
+In un LXC già installato puoi aggiornare anche questa configurazione senza wizard: `bash aggiorna.sh --zerotier 10.147.20.20 --dominio condominio.example.com` (oppure `--tailscale IP` / `--caddy`).
 
 ### 5. Caddy su un altro server via Tailscale (opzione 5)
 

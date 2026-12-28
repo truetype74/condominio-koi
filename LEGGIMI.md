@@ -15,7 +15,7 @@ bash installa.sh --lxc        # solo host Proxmox (root)
 In entrambi i casi un wizard chiede:
 
 1. indirizzo di Proxmox, ID e segreto del token (saltato se già configurato);
-2. dove aprire la dashboard: solo questo computer, rete di casa, Caddy sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve (se installato) oppure Altro/manuale per l'utente esperto;
+2. dove aprire la dashboard: 1) solo questo computer, 2) rete di casa, 3) Caddy/HTTPS sulla stessa macchina, 4) Caddy su un altro server via ZeroTier, 5) Caddy su un altro server via Tailscale, 6) Tailscale Serve sulla stessa macchina, 7) Altro/manuale per l'utente esperto. Le opzioni Tailscale restano selezionabili ma il wizard avvisa se `tailscale` non risulta installato;
 3. password (obbligatoria per LAN e accesso esterno) e, se vuoi, codice TOTP a 6 cifre.
 
 ### Desktop Linux
@@ -24,21 +24,21 @@ Serve Python 3.9 o successivo, nessuna dipendenza aggiuntiva. L'installatore cop
 
 ### Host Proxmox (LXC)
 
-1. Copia questa cartella sull'host: `scp -r condominio root@IP_DEL_SERVER:/root/`
-2. Sull'host: `bash /root/condominio/installa.sh` e scegli l'opzione 2.
+1. Copia questa cartella sull'host: `scp -r condominio-koi root@IP_DEL_SERVER:/root/`
+2. Sull'host: `bash /root/condominio-koi/installa.sh` e scegli l'opzione 2.
 3. Leggi il riepilogo e rispondi `s`. L'installatore crea un LXC Debian senza privilegi (1 core, 256 MB, 2 GB) con avvio automatico e l'utente `condominio@pve` con un token in sola lettura (`PVEAuditor`). Poi parte il wizard di accesso.
 4. Alla fine stampa l'indirizzo da aprire.
 
 Per scegliere disco o rete dell'LXC: `STORAGE=local-zfs BRIDGE=vmbr1 bash installa.sh --lxc`. Il numero dell'LXC è mostrato nel riepilogo finale.
 
-Da fuori casa non esporla mai in HTTP: il wizard propone Caddy/HTTPS sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve (se installato) e una modalità manuale per l'utente esperto, con le avvertenze per ogni caso. Dettagli, password, TOTP, token API e nomi consentiti in [docs/CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) e [docs/SICUREZZA.md](docs/SICUREZZA.md).
+Da fuori casa non esporla mai in HTTP: il wizard propone Caddy/HTTPS sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve (con avviso se Tailscale non risulta installato) e una modalità manuale per l'utente esperto, con le avvertenze per ogni caso. Dettagli, password, TOTP, token API e nomi consentiti in [docs/CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) e [docs/SICUREZZA.md](docs/SICUREZZA.md).
 
 ### Aggiornare su Linux
 
 **LXC, già installato** — copia la cartella aggiornata sull'host Proxmox e lancia:
 
 ```bash
-cd /root/condominio
+cd /root/condominio-koi
 bash aggiorna.sh
 ```
 
@@ -56,8 +56,8 @@ Lo script imposta `ascolto`, `fidati_proxy` e aggiunge il dominio a `nomi`, cons
 
 In alternativa, a mano (con il numero del tuo LXC):
 
-    pct push NUMERO /root/condominio/server.py /opt/condominio/server.py --perms 644
-    pct push NUMERO /root/condominio/index.html /opt/condominio/index.html --perms 644
+    pct push NUMERO /root/condominio-koi/server.py /opt/condominio/server.py --perms 644
+    pct push NUMERO /root/condominio-koi/index.html /opt/condominio/index.html --perms 644
     pct exec NUMERO -- systemctl restart condominio
 
 Per configurare l'accesso dopo l'aggiornamento, senza rifare l'installazione:

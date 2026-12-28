@@ -700,6 +700,7 @@ def configura(percorso):
             esistente = {}
     cfg = dict(esistente)
     accesso = dict(cfg.get("accesso") or {})
+    accesso.pop("fidati_proxy", None)
 
     mantieni = bool(cfg.get("url") and cfg.get("token") and cfg.get("impronta"))
     if mantieni:
@@ -940,16 +941,29 @@ def comando(azione, percorso, riposo):
         raise SystemExit(f"Azione sconosciuta: {azione}")
 
 
-def main():
-    args = sys.argv[1:]
+def analizza_argomenti(args):
+    """Estrae azione, percorso della configurazione e argomenti dell'azione."""
+    args = list(args)
     azione = None
     if args and args[0].startswith("--"):
         azione = args.pop(0)
-    percorso = percorso_config(args[0] if args else None)
+    if azione in ("--token-api", "--revoca-token"):
+        if not args or not args[0].strip():
+            raise SystemExit(f"Indica un nome: server.py {azione} NOME [config.json]")
+        riposo = [args.pop(0).strip()]
+        percorso = percorso_config(args[0] if args else None)
+    else:
+        percorso = percorso_config(args[0] if args else None)
+        riposo = args[1:]
+    return azione, percorso, riposo
+
+
+def main():
+    azione, percorso, riposo = analizza_argomenti(sys.argv[1:])
     if azione:
-        return comando(azione, percorso, args[1:])
+        return comando(azione, percorso, riposo)
     cfg = leggi_config(percorso)
-    nomi = {"localhost", socket.gethostname().lower(), *(n.lower() for n in cfg.get("nomi", []))}
+    nomi = {"localhost", socket.gethostname().lower(), *(n.lower() for n in (cfg.get("nomi") or []))}
     porta = int(cfg.get("porta", 8787))
     acc_cfg = dict(cfg.get("accesso") or {})
     acc_cfg["fidati_proxy"] = bool(cfg.get("fidati_proxy", acc_cfg.get("fidati_proxy", False)))

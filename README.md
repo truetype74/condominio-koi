@@ -45,15 +45,15 @@ bash installa.sh
 Per l'LXC sull'host Proxmox, in alternativa:
 
 ```bash
-scp -r condominio root@IP_DEL_SERVER:/root/
-ssh -t root@IP_DEL_SERVER bash /root/condominio/installa.sh
+scp -r condominio-koi root@IP_DEL_SERVER:/root/
+ssh -t root@IP_DEL_SERVER bash /root/condominio-koi/installa.sh
 ```
 
-L'installatore LXC mostra un riepilogo e chiede conferma; poi crea un piccolo LXC Debian e un utente Proxmox in sola lettura. In entrambi i casi un wizard chiede come raggiungere la dashboard (solo locale, LAN, Caddy sulla stessa macchina, Caddy via ZeroTier o Tailscale, Tailscale Serve oppure modalità manuale per esperti) e imposta password, TOTP e token API.
+L'installatore LXC mostra un riepilogo e chiede conferma; poi crea un piccolo LXC Debian e un utente Proxmox in sola lettura. In entrambi i casi un wizard chiede come raggiungere la dashboard (solo locale, LAN, Caddy sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve oppure modalità manuale per esperti) e imposta password, TOTP e token API. Le opzioni Tailscale restano selezionabili, ma il wizard avvisa se `tailscale` non risulta installato.
 
 Su Windows si usa `installa-windows.ps1` direttamente dal PC, senza Python e senza LXC. La [guida](LEGGIMI.md) spiega installazione, aggiornamenti e rimozione; [CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) le opzioni di accesso.
 
-> Senza password la pagina è visibile a chiunque sia nella rete. Per l'accesso da fuori servono password e HTTPS (Caddy, ZeroTier, Tailscale o configurazione manuale guidata dal wizard): vedi [SICUREZZA.md](docs/SICUREZZA.md).
+> Senza password la pagina è visibile a chiunque sia nella rete. Per l'accesso da fuori servono password e HTTPS (per esempio con Caddy) oppure una VPN privata (ZeroTier o Tailscale); il wizard copre questi casi e la configurazione manuale per esperti. Dettagli in [SICUREZZA.md](docs/SICUREZZA.md).
 
 ### Su quali server funziona
 

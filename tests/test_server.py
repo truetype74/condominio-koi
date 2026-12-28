@@ -235,4 +235,32 @@ c = prova_configura(["", "7", "10.147.20.30", "s", "condominio.example.com, altr
 assert c["ascolto"] == "10.147.20.30" and c["fidati_proxy"] is True
 assert c["nomi"] == ["condominio.example.com", "altro.example.com"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
+
+# argomenti della riga di comando: nome dell'azione e configurazione facoltativa
+assert s.analizza_argomenti(["--token-api", "casa", "/tmp/c.json"]) == ("--token-api", "/tmp/c.json", ["casa"])
+assert s.analizza_argomenti(["--revoca-token", "casa", "/tmp/c.json"]) == ("--revoca-token", "/tmp/c.json", ["casa"])
+assert s.analizza_argomenti(["--password", "/tmp/c.json"]) == ("--password", "/tmp/c.json", [])
+assert s.analizza_argomenti(["--configura", "/tmp/c.json"]) == ("--configura", "/tmp/c.json", [])
+assert s.analizza_argomenti(["--token-api", "casa"])[2] == ["casa"]
+try:
+    s.analizza_argomenti(["--token-api"])
+    raise AssertionError("manca il nome del token")
+except SystemExit as e:
+    assert "NOME" in str(e)
+
+# token API: creazione e revoca da riga di comando
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "config.json")
+    with open(p, "w") as f:
+        json.dump({"url": "https://192.0.2.1:8006", "impronta": "00" * 32, "token": "u@pve!d=abc", "ascolto": "locale"}, f)
+    import contextlib
+    with contextlib.redirect_stdout(io.StringIO()) as uscita:
+        s.comando("--token-api", p, ["casa"])
+    token = uscita.getvalue().strip().splitlines()[-1]
+    cfg = json.load(open(p))
+    assert cfg["accesso"]["token"] == [{"nome": "casa", "hash": s.impronta_token(token)}]
+    assert s.Accesso(cfg["accesso"]).token_valido(token)
+    with contextlib.redirect_stdout(io.StringIO()):
+        s.comando("--revoca-token", p, ["casa"])
+    assert json.load(open(p))["accesso"]["token"] == []
 print("tutte le prove superate")
