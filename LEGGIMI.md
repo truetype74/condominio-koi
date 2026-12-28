@@ -42,7 +42,17 @@ cd /root/condominio
 bash aggiorna.sh
 ```
 
-Lo script trova l'LXC con hostname `condominio` (oppure usa `LXC=NUMERO bash aggiorna.sh`), sostituisce `server.py` e `index.html` in `/opt/condominio`, riavvia il servizio e controlla che risponda. La configurazione in `/etc/condominio/config.json` non viene toccata. Se la dashboard era senza password, lo script lo segnala e mostra come configurare l'accesso.
+Lo script trova l'LXC con hostname `condominio` (oppure usa `LXC=NUMERO bash aggiorna.sh`), sostituisce `server.py` e `index.html` in `/opt/condominio`, riavvia il servizio e controlla che risponda. La configurazione in `/etc/condominio/config.json` non viene toccata.
+
+Se vuoi aggiornare anche come viene esposta la dashboard (senza wizard interattivo), aggiungi una modalità e il dominio pubblico:
+
+```bash
+bash aggiorna.sh --zerotier 10.147.20.247 --dominio condominio.example.com
+bash aggiorna.sh --tailscale 100.64.0.10 --dominio condominio.example.com
+bash aggiorna.sh --caddy --dominio condominio.example.com
+```
+
+Lo script imposta `ascolto`, `fidati_proxy` e aggiunge il dominio a `nomi`, conservando token Proxmox, password, TOTP e token API. Con `--zerotier`/`--tailscale` il backend ascolta solo sull'IP VPN; con `--caddy` ascolta in locale. Se la dashboard era senza password, lo script lo segnala e mostra come configurare l'accesso.
 
 In alternativa, a mano (con il numero del tuo LXC):
 

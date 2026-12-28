@@ -32,6 +32,16 @@ bash aggiorna.sh
 
 `aggiorna.sh` cerca l'LXC con hostname `condominio` (oppure usa `LXC=NUMERO bash aggiorna.sh`), copia `server.py` e `index.html`, riavvia il servizio e verifica che sia attivo. La configurazione in `/etc/condominio/config.json` non viene toccata.
 
+Per aggiornare anche l'esposizione senza wizard:
+
+```bash
+bash aggiorna.sh --zerotier 10.147.20.247 --dominio condominio.example.com
+bash aggiorna.sh --tailscale 100.64.0.10 --dominio condominio.example.com
+bash aggiorna.sh --caddy --dominio condominio.example.com
+```
+
+Imposta `ascolto`, `fidati_proxy` e il dominio in `nomi`, conservando il resto della configurazione.
+
 In alternativa a mano, con il numero dell'LXC (vedi riepilogo dell'installazione):
 
 ```bash
