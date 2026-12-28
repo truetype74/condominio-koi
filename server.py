@@ -671,14 +671,15 @@ def configura(percorso):
     print("\nDove vuoi aprire la dashboard?")
     print("  1) Solo questo computer (127.0.0.1)")
     print("  2) Rete di casa / LAN (serve la password)")
-    print("  3) Da fuori con Tailscale (serve la password)")
-    print("  4) Da fuori con Caddy/HTTPS (serve la password)")
+    print("  3) Da fuori con Tailscale Serve su questa macchina (serve la password)")
+    print("  4) Da fuori con Caddy/HTTPS su questa macchina (serve la password)")
+    print("  5) Da fuori con Caddy su un altro server, collegato via Tailscale (serve la password)")
     while True:
         scelta = _testo("Scelta", "1")
-        if scelta in ("1", "2", "3", "4"):
+        if scelta in ("1", "2", "3", "4", "5"):
             break
         print("Scelta non valida.")
-    password_obbligatoria = scelta in ("2", "3", "4")
+    password_obbligatoria = scelta in ("2", "3", "4", "5")
     cfg.pop("fidati_proxy", None)
     if scelta == "1":
         cfg["ascolto"] = "locale"
@@ -697,9 +698,24 @@ def configura(percorso):
         nome = _testo("Nome completo Tailscale (es. condominio.tail1234.ts.net)").lower()
         cfg["nomi"] = [nome] if nome else []
         vuole_password = True
-    else:
+    elif scelta == "4":
         cfg["ascolto"] = "locale"
         cfg["fidati_proxy"] = True
+        dominio = _testo("Dominio pubblico (es. condominio.example.com)").lower()
+        cfg["nomi"] = [dominio] if dominio else []
+        vuole_password = True
+    else:
+        cfg["fidati_proxy"] = True
+        while True:
+            ip_tail = _testo("Indirizzo Tailscale di questa macchina (es. 100.64.0.10)").strip()
+            try:
+                ip = ipaddress.ip_address(ip_tail)
+                if ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"):
+                    break
+            except ValueError:
+                pass
+            print("Deve essere un indirizzo Tailscale IPv4 (100.64.0.0/10).")
+        cfg["ascolto"] = ip_tail
         dominio = _testo("Dominio pubblico (es. condominio.example.com)").lower()
         cfg["nomi"] = [dominio] if dominio else []
         vuole_password = True
@@ -725,7 +741,7 @@ def configura(percorso):
     scrivi_config(percorso, cfg)
 
     print(f"\nConfigurazione salvata in {percorso}")
-    print(f"  ascolto: {cfg.get('ascolto')}" + (" (dietro proxy locale)" if cfg.get("fidati_proxy") else ""))
+    print(f"  ascolto: {cfg.get('ascolto')}" + (" (dietro proxy fidato)" if cfg.get("fidati_proxy") else ""))
     print(f"  password: {'sì' if accesso.get('password') else 'no'}" + (f", TOTP: sì" if accesso.get("totp") else ""))
     if scelta == "3":
         print("\nProssimo passo: esponi il backend con Tailscale Serve, per esempio")
@@ -736,6 +752,12 @@ def configura(percorso):
         print(f"  {cfg['nomi'][0] if cfg['nomi'] else 'condominio.example.com'} {{")
         print("      reverse_proxy 127.0.0.1:8787")
         print("  }")
+    elif scelta == "5":
+        print("\nProssimo passo: sul server esterno con Caddy, per esempio")
+        print(f"  {cfg['nomi'][0] if cfg['nomi'] else 'condominio.example.com'} {{")
+        print(f"      reverse_proxy {cfg['ascolto']}:8787")
+        print("  }")
+        print("I due server devono essere collegati con Tailscale e il backend ascolta solo sull'indirizzo Tailscale.")
     return cfg
 
 

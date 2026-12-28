@@ -121,7 +121,7 @@ tailscale serve --bg 8787
 
 Il nome esatto da inserire in `nomi` e i comandi disponibili dipendono dalla versione di Tailscale: `tailscale serve status` mostra l'indirizzo HTTPS finale.
 
-### 4. Da fuori casa con Caddy e dominio
+### 4. Da fuori casa con Caddy e dominio (Caddy sulla stessa macchina)
 
 Caddy fa da reverse proxy con certificato HTTPS automatico (porta 443/80 sul router verso la macchina di Caddy; il backend resta in locale).
 
@@ -133,6 +133,25 @@ condominio.example.com {
 
 Configurazione del backend: `"ascolto": "locale"`, `"fidati_proxy": true`, `"nomi": ["condominio.example.com"]`, password (e TOTP consigliato).
 
+### 5. Da fuori casa con Caddy su un altro server (per esempio un VPS) e Tailscale
+
+Caddy sta su un'altra macchina (un VPS, una macchina in ufficio, casa di un amico...) e raggiunge il backend attraverso Tailscale, senza aprire porte sul router di casa.
+
+1. Installa Tailscale su entrambe le macchine (backend e server con Caddy) e accedi allo stesso tailnet.
+2. Sul backend, prendi il suo indirizzo Tailscale: `tailscale ip -4` (es. `100.64.0.10`).
+3. Configura il backend con `"ascolto": "100.64.0.10"` (così ascolta solo su Tailscale, non sulla LAN), `"fidati_proxy": true`, `"nomi": ["condominio.example.com"]`, password e TOTP. Il wizard Python lo propone con l'opzione 5.
+4. Sul server con Caddy:
+
+```caddyfile
+condominio.example.com {
+    reverse_proxy 100.64.0.10:8787
+}
+```
+
+Caddy deve poter raggiungere l'IP Tailscale del backend: se gira in Docker, verifica dalla macchina host (es. `curl -sS -m 5 http://100.64.0.10:8787/`); se il container non ci arriva, usa la rete host di Docker per Caddy.
+
+**Sicurezza:** non aprire la porta 8787 (né la 8006 di Proxmox) sul router o sul firewall del VPS; il traffico tra i due server passa cifrato dentro Tailscale. Nel pannello Tailscale puoi limitare le ACL tra i due nodi alla sola porta 8787.
+
 **Mai esporre l'API di Proxmox** e mai inoltrare il token Proxmox: Caddy parla solo con il backend sulla porta 8787.
 
 ## Impostazioni per ambiente (riepilogo)
@@ -142,4 +161,5 @@ Configurazione del backend: `"ascolto": "locale"`, `"fidati_proxy": true`, `"nom
 | Solo locale | `locale` | facoltativa | `false` | — |
 | LAN diretta | `rete` | obbligatoria | `false` | — |
 | Dietro Tailscale Serve | `locale` | obbligatoria | `true` | nome `*.ts.net` |
-| Dietro Caddy | `locale` | obbligatoria (+ TOTP) | `true` | dominio pubblico |
+| Dietro Caddy locale | `locale` | obbligatoria (+ TOTP) | `true` | dominio pubblico |
+| Caddy su altro server + Tailscale | IP Tailscale `100.x.y.z` | obbligatoria (+ TOTP) | `true` | dominio pubblico |
