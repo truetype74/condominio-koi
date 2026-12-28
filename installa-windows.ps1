@@ -94,8 +94,8 @@ Write-Host ""
 Write-Host "Dove vuoi aprire la dashboard?"
 Write-Host "  1) Solo questo PC (127.0.0.1)"
 Write-Host "  2) Rete di casa / LAN (serve la password)"
-Write-Host "  3) Da fuori con Tailscale (serve la password; backend in locale)"
-Write-Host "  4) Da fuori con Caddy/HTTPS (serve la password; backend in locale)"
+Write-Host "  3) Da fuori con ZeroTier e Caddy su un altro server (serve la password)"
+Write-Host "  4) Da fuori con Caddy/HTTPS sulla stessa macchina (serve la password)"
 $scelta = '1'
 while ($true) {
   $scelta = Chiedi "Scelta" "1"
@@ -123,14 +123,26 @@ switch ($scelta) {
     $vuolePassword = $true
   }
   '3' {
-    Imposta-Campo $cfg 'ascolto' 'locale'
     Imposta-Campo $cfg 'fidati_proxy' $true
-    $nome = ''
-    while (-not $nome) {
-      $nome = (Chiedi "Nome completo Tailscale (es. condominio.tail1234.ts.net)").ToLowerInvariant()
-      if ($nome -notmatch '^[a-z0-9.-]+$') { $nome = ''; Write-Host "Nome non valido." }
+    $ipZt = ''
+    while (-not $ipZt) {
+      $ipZt = Chiedi "Indirizzo ZeroTier di questo PC (es. 10.147.20.20)"
+      $ok = $false
+      try {
+        $ip = [Net.IPAddress]::Parse($ipZt)
+        $b = $ip.GetAddressBytes()
+        $privato = ($b[0] -eq 10) -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or ($b[0] -eq 192 -and $b[1] -eq 168)
+        if ($ip.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork -and $privato) { $ok = $true }
+      } catch {}
+      if (-not $ok) { $ipZt = ''; Write-Host "Indirizzo IPv4 privato non valido." }
     }
-    Imposta-Campo $cfg 'nomi' @($nome)
+    Imposta-Campo $cfg 'ascolto' $ipZt
+    $dominio = ''
+    while (-not $dominio) {
+      $dominio = (Chiedi "Dominio pubblico (es. condominio.example.com)").ToLowerInvariant()
+      if ($dominio -notmatch '^[a-z0-9.-]+$') { $dominio = ''; Write-Host "Nome non valido." }
+    }
+    Imposta-Campo $cfg 'nomi' @($dominio)
     $vuolePassword = $true
   }
   '4' {
@@ -220,8 +232,8 @@ switch ($scelta) {
   '1' { Write-Host "  Apri:           http://localhost:$Porta/" }
   '2' { Write-Host "  Apri:           http://<IP-di-questo-PC>:$Porta/ (dalla rete di casa)" }
   '3' {
-    Write-Host "  Prossimo passo: installa Tailscale su questo PC e lancia 'tailscale serve --bg $Porta'"
-    Write-Host "                  poi apri il nome .ts.net configurato."
+    Write-Host "  Prossimo passo: sul server con Caddy, raggiungibile via ZeroTier, usa:"
+    Write-Host "    reverse_proxy ${ipZt}:$Porta"
   }
   '4' {
     Write-Host "  Prossimo passo: metti Caddy davanti a 127.0.0.1:$Porta con il dominio configurato."

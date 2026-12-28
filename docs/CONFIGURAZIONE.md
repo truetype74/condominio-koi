@@ -13,7 +13,7 @@ Le stesse chiavi valgono per `server.py` (Linux desktop, LXC) e `server.ps1` (Wi
 | `porta` | no | porta HTTP, default `8787` (`server.py`; su Windows usare `-Porta`) |
 | `ascolto` | no | `locale` = solo `127.0.0.1`/`localhost`; `rete` = tutte le interfacce; oppure un IP esplicito. Default: `rete` in `server.py` (compatibilità con gli LXC esistenti), `locale` in `server.ps1` |
 | `nomi` | no | altri nomi host accettati oltre a IP, `localhost`, `*.local`, `*.lan`, `*.home.arpa`, `*.internal` |
-| `fidati_proxy` | no | `true` solo se davanti c'è un proxy locale fidato (Caddy, Tailscale Serve): abilita `X-Forwarded-For` per il limite tentativi e `X-Forwarded-Proto: https` per il cookie `Secure` |
+| `fidati_proxy` | no | `true` solo se davanti c'è un proxy fidato (Caddy sulla stessa macchina oppure Caddy su un altro server connesso via ZeroTier): abilita `X-Forwarded-For` per il limite tentativi e `X-Forwarded-Proto: https` per il cookie `Secure` |
 | `accesso` | no | sezione di autenticazione, descritta sotto |
 
 Senza `accesso` (o con `password` vuota e nessun token API) la dashboard funziona come prima, senza login.
@@ -104,22 +104,28 @@ netsh http add urlacl url=http://+:8787/ user=NomeUtente
 New-NetFirewallRule -DisplayName "Condominio Koi" -Direction Inbound -LocalPort 8787 -Protocol TCP -Action Allow
 ```
 
-In alternativa su Windows si può restare in locale e usare Tailscale Serve (sotto).
+Per l'accesso da fuori casa si può usare Caddy sulla stessa macchina (sotto) oppure ZeroTier con Caddy su un altro server.
 
-### 3. Da fuori casa con Tailscale (consigliato)
+### 3. Da fuori casa con ZeroTier e Caddy su un altro server (per esempio un VPS)
 
-Nessuna porta pubblica: solo i dispositivi del tuo tailnet vedono la dashboard.
+Caddy sta su un'altra macchina (un VPS, una macchina in ufficio, casa di un amico...) e raggiunge il backend attraverso ZeroTier, senza aprire porte sul router di casa.
 
-1. Installa Tailscale sulla macchina che esegue il backend (LXC, PC Linux o Windows).
-2. backend: `"ascolto": "locale"`, password obbligatoria, `"fidati_proxy": true`.
-3. aggiungi il nome completo del nodo Tailscale a `nomi`, es. `"condominio.tail1234.ts.net"`.
-4. esponi il backend locale con Tailscale Serve, per esempio:
+1. Collega backend e server con Caddy alla stessa rete ZeroTier (per esempio `casa`): installa `zerotier-one` su entrambe le macchine, esegui `zerotier-cli join ID_RETE` e autorizza i due nodi nel controller (per esempio ztncui). Nella rete `casa` prendono indirizzi `10.147.20.x`.
+2. Sul backend, prendi il suo indirizzo ZeroTier: `ip -4 addr show` sull'interfaccia `zt*`.
+3. Configura il backend con `"ascolto": "10.147.20.20"` (o l'IP ZeroTier scelto: così ascolta solo sulla rete ZeroTier, non sulla LAN di casa), `"fidati_proxy": true`, `"nomi": ["condominio.example.com"]`, password e TOTP. Il wizard Python lo propone con l'opzione 3.
+4. Sul server con Caddy:
 
-```bash
-tailscale serve --bg 8787
+```caddyfile
+condominio.example.com {
+    reverse_proxy 10.147.20.20:8787
+}
 ```
 
-Il nome esatto da inserire in `nomi` e i comandi disponibili dipendono dalla versione di Tailscale: `tailscale serve status` mostra l'indirizzo HTTPS finale.
+Caddy deve poter raggiungere l'IP ZeroTier del backend: se gira in Docker, verifica dalla macchina host (es. `curl -sS -m 5 http://10.147.20.20:8787/`); se il container non ci arriva, usa la rete host di Docker per Caddy (`network_mode: host`).
+
+**Sicurezza:** non aprire la porta 8787 (né la 8006 di Proxmox) sul router o sul firewall del VPS; il traffico tra i due server passa dentro ZeroTier. In ZeroTier puoi limitare con le flow rules chi può raggiungere l'IP del backend sulla porta 8787.
+
+**Mai esporre l'API di Proxmox** e mai inoltrare il token Proxmox: Caddy parla solo con il backend sulla porta 8787.
 
 ### 4. Da fuori casa con Caddy e dominio (Caddy sulla stessa macchina)
 
@@ -133,35 +139,11 @@ condominio.example.com {
 
 Configurazione del backend: `"ascolto": "locale"`, `"fidati_proxy": true`, `"nomi": ["condominio.example.com"]`, password (e TOTP consigliato).
 
-### 5. Da fuori casa con Caddy su un altro server (per esempio un VPS) e una VPN (Tailscale o ZeroTier)
-
-Caddy sta su un'altra macchina (un VPS, una macchina in ufficio, casa di un amico...) e raggiunge il backend attraverso una VPN tra le due macchine, senza aprire porte sul router di casa.
-
-1. Collega backend e server con Caddy alla stessa rete VPN:
-   - **Tailscale:** installalo su entrambe le macchine e accedi allo stesso tailnet; indirizzo `100.x.y.z`.
-   - **ZeroTier:** installa `zerotier-one` su entrambe, esegui `zerotier-cli join ID_RETE` e autorizza i due nodi nel controller (per esempio ztncui); nella rete `casa` prendono indirizzi `10.147.20.x`.
-2. Sul backend, prendi il suo indirizzo VPN (per ZeroTier: `ip -4 addr show` sull'interfaccia `zt*`; per Tailscale: `tailscale ip -4`).
-3. Configura il backend con `"ascolto": "10.147.20.20"` (o l'IP VPN scelto: così ascolta solo sulla VPN, non sulla LAN di casa), `"fidati_proxy": true`, `"nomi": ["condominio.example.com"]`, password e TOTP. Il wizard Python lo propone con l'opzione 5.
-4. Sul server con Caddy:
-
-```caddyfile
-condominio.example.com {
-    reverse_proxy 10.147.20.20:8787
-}
-```
-
-Caddy deve poter raggiungere l'IP VPN del backend: se gira in Docker, verifica dalla macchina host (es. `curl -sS -m 5 http://10.147.20.20:8787/`); se il container non ci arriva, usa la rete host di Docker per Caddy (`network_mode: host`).
-
-**Sicurezza:** non aprire la porta 8787 (né la 8006 di Proxmox) sul router o sul firewall del VPS; il traffico tra i due server passa cifrato dentro la VPN. In ZeroTier puoi limitare con le flow rules chi può raggiungere l'IP del backend sulla porta 8787; in Tailscale con le ACL.
-
-**Mai esporre l'API di Proxmox** e mai inoltrare il token Proxmox: Caddy parla solo con il backend sulla porta 8787.
-
 ## Impostazioni per ambiente (riepilogo)
 
 | Scenario | `ascolto` | Password | `fidati_proxy` | `nomi` |
 |---|---|---|---|---|
 | Solo locale | `locale` | facoltativa | `false` | — |
 | LAN diretta | `rete` | obbligatoria | `false` | — |
-| Dietro Tailscale Serve | `locale` | obbligatoria | `true` | nome `*.ts.net` |
 | Dietro Caddy locale | `locale` | obbligatoria (+ TOTP) | `true` | dominio pubblico |
-| Caddy su altro server + VPN | IP VPN (`10.147.20.x` ZeroTier o `100.x.y.z` Tailscale) | obbligatoria (+ TOTP) | `true` | dominio pubblico |
+| Caddy su altro server + ZeroTier | IP ZeroTier (`10.147.20.x`) | obbligatoria (+ TOTP) | `true` | dominio pubblico |

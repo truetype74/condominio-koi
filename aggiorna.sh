@@ -57,7 +57,7 @@ print("aperto" if not a.get("password") and not a.get("token") else "protetto")
 if [ "$STATO" = "aperto" ]; then
   echo
   echo "Nota: la dashboard è ancora senza password, quindi visibile a chi è sulla rete locale."
-  echo "Per configurare password, TOTP e modalità di accesso (LAN, Tailscale o Caddy):"
+  echo "Per configurare password, TOTP e modalità di accesso (LAN, ZeroTier o Caddy):"
   echo "  pct enter $ID"
   echo "  python3 /opt/condominio/server.py --configura /etc/condominio/config.json"
   echo "  systemctl restart condominio"

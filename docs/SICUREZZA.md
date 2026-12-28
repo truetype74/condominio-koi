@@ -22,11 +22,11 @@ Se la ascolti su `rete`, il collegamento è HTTP non cifrato: sulla LAN è accet
 
 Da esterno servono **password obbligatoria e HTTPS**:
 
-- **Consigliato: Tailscale (o VPN).** Nessuna porta pubblica, solo i tuoi dispositivi vedono la dashboard, HTTPS automatico con Tailscale Serve. Backend in locale, `fidati_proxy: true`, nome `.ts.net` in `nomi`.
+- **Consigliato: ZeroTier + Caddy su un altro server (per esempio un VPS).** Il backend ascolta solo sul suo indirizzo ZeroTier (`10.147.20.x` nella rete `casa`), Caddy pubblica la dashboard con HTTPS e la raggiunge dentro ZeroTier. `fidati_proxy: true`, dominio pubblico in `nomi`, password e TOTP.
 - **Caddy con dominio e HTTPS.** Il backend ascolta solo su `127.0.0.1`; Caddy pubblica solo la dashboard con certificato valido. Aggiungere il dominio a `nomi`, `fidati_proxy: true`, password e TOTP consigliato.
 - **Non esporre** l'API di Proxmox (porta 8006), il token Proxmox o il backend HTTP in chiaro su internet.
 - **Cloudflare Tunnel** è un'alternativa facile, ma i dati passano da Cloudflare; meglio abbinarci Cloudflare Access.
-- `fidati_proxy: true` va usato solo se il proxy è locale o su un canale fidato: abilita `X-Forwarded-For` e `X-Forwarded-Proto`.
+- `fidati_proxy: true` va usato solo se il proxy è locale o su un canale fidato come ZeroTier: abilita `X-Forwarded-For` e `X-Forwarded-Proto`.
 
 Guida operativa in [CONFIGURAZIONE.md](CONFIGURAZIONE.md).
 
