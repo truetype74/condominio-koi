@@ -218,7 +218,7 @@ assert not c["accesso"].get("totp")
 c = prova_configura(["", "3", "casa.tail1234.ts.net", "n", "n"])
 assert c["ascolto"] == "locale" and c["fidati_proxy"] is True and c["nomi"] == ["casa.tail1234.ts.net"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
-c = prova_configura(["", "5", "100.64.0.10", "condominio.example.com", "n"])
-assert c["ascolto"] == "100.64.0.10" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
+c = prova_configura(["", "5", "10.147.20.20", "condominio.example.com", "n"])
+assert c["ascolto"] == "10.147.20.20" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
 print("tutte le prove superate")

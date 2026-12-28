@@ -673,7 +673,7 @@ def configura(percorso):
     print("  2) Rete di casa / LAN (serve la password)")
     print("  3) Da fuori con Tailscale Serve su questa macchina (serve la password)")
     print("  4) Da fuori con Caddy/HTTPS su questa macchina (serve la password)")
-    print("  5) Da fuori con Caddy su un altro server, collegato via Tailscale (serve la password)")
+    print("  5) Da fuori con Caddy su un altro server, collegato via VPN (Tailscale o ZeroTier) (serve la password)")
     while True:
         scelta = _testo("Scelta", "1")
         if scelta in ("1", "2", "3", "4", "5"):
@@ -706,16 +706,17 @@ def configura(percorso):
         vuole_password = True
     else:
         cfg["fidati_proxy"] = True
+        reti_vpn = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
         while True:
-            ip_tail = _testo("Indirizzo Tailscale di questa macchina (es. 100.64.0.10)").strip()
+            ip_vpn = _testo("Indirizzo VPN di questa macchina (es. 10.147.20.20 ZeroTier o 100.64.0.10 Tailscale)").strip()
             try:
-                ip = ipaddress.ip_address(ip_tail)
-                if ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"):
+                ip = ipaddress.ip_address(ip_vpn)
+                if ip.version == 4 and any(ip in rete for rete in reti_vpn):
                     break
             except ValueError:
                 pass
-            print("Deve essere un indirizzo Tailscale IPv4 (100.64.0.0/10).")
-        cfg["ascolto"] = ip_tail
+            print("Deve essere un indirizzo IPv4 privato o Tailscale (10.x, 172.16-31.x, 192.168.x o 100.64-127.x).")
+        cfg["ascolto"] = ip_vpn
         dominio = _testo("Dominio pubblico (es. condominio.example.com)").lower()
         cfg["nomi"] = [dominio] if dominio else []
         vuole_password = True
@@ -757,7 +758,7 @@ def configura(percorso):
         print(f"  {cfg['nomi'][0] if cfg['nomi'] else 'condominio.example.com'} {{")
         print(f"      reverse_proxy {cfg['ascolto']}:8787")
         print("  }")
-        print("I due server devono essere collegati con Tailscale e il backend ascolta solo sull'indirizzo Tailscale.")
+        print("I due server devono essere collegati via VPN (Tailscale o ZeroTier) e il backend ascolta solo sull'indirizzo VPN.")
     return cfg
 
 

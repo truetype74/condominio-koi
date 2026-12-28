@@ -15,7 +15,7 @@ bash installa.sh --lxc        # solo host Proxmox (root)
 In entrambi i casi un wizard chiede:
 
 1. indirizzo di Proxmox, ID e segreto del token (saltato se già configurato);
-2. dove aprire la dashboard: solo questo computer, rete di casa, Tailscale, Caddy sulla stessa macchina oppure Caddy su un altro server via Tailscale;
+2. dove aprire la dashboard: solo questo computer, rete di casa, Tailscale, Caddy sulla stessa macchina oppure Caddy su un altro server via VPN (Tailscale o ZeroTier);
 3. password (obbligatoria per LAN, Tailscale e Caddy) e, se vuoi, codice TOTP a 6 cifre.
 
 ### Desktop Linux
