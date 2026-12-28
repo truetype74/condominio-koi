@@ -29,7 +29,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
-#pragma warning disable SYSLIB0014
+#pragma warning disable
 public class PveClient {
   readonly Uri root; readonly string auth; readonly string pin;
   public PveClient(string url, string token, string fingerprint) {
@@ -439,11 +439,11 @@ $script:tentativiMax = [int](Get-Prop $script:Accesso 'tentativi' 5)
 if ($script:tentativiMax -lt 1) { $script:tentativiMax = 1 }
 $script:bloccoSec = [double](Get-Prop $script:Accesso 'blocco_minuti' 15) * 60.0
 if ($script:bloccoSec -lt 1) { $script:bloccoSec = 1 }
-$script:tokenApi = @()
-if ($script:Accesso -and $script:Accesso.PSObject.Properties['token'] -and $script:Accesso.token) { $script:tokenApi = @($script:Accesso.token) }
+$script:elencoToken = @()
+if ($script:Accesso -and $script:Accesso.PSObject.Properties['token'] -and $script:Accesso.token) { $script:elencoToken = @($script:Accesso.token) }
 $script:fidatiProxy = [bool](Get-Prop $cfg 'fidati_proxy' $false)
 $script:authAttiva = $false
-if ($script:passwordHash -or $script:tokenApi.Count -gt 0) { $script:authAttiva = $true }
+if ($script:passwordHash -or $script:elencoToken.Count -gt 0) { $script:authAttiva = $true }
 $script:sessioni = @{}
 $script:tentativiErrati = @{}
 
@@ -471,7 +471,7 @@ function Test-Sessione([string]$token) {
 function Test-TokenApi([string]$token) {
   if (-not $token) { return $false }
   $h = [Sicurezza]::Sha256Hex($token)
-  foreach ($tk in $script:tokenApi) {
+  foreach ($tk in $script:elencoToken) {
     if ($tk -and $tk.hash) {
       $atteso = ([string]$tk.hash).Split(':')[-1]
       if ([Sicurezza]::FixedEquals($h, $atteso)) { return $true }

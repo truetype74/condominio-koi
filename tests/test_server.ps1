@@ -91,5 +91,47 @@ Assert-Uguale 'login sbagliato 2' (Test-Credenziali '10.0.0.2' 'no' '').esito 'b
 Assert-Uguale 'bloccato anche con password giusta' (Test-Credenziali '10.0.0.2' 'segreta' '').esito 'bloccato'
 Assert-Uguale 'altro IP non bloccato' (Test-Credenziali '10.0.0.1' 'segreta' '').esito 'ok'
 
+# Avvio vero del server, con un Proxmox che non risponde: accesso aperto e token API
+$exe = (Get-Process -Id $PID).Path
+$server = Join-Path $PSScriptRoot '..\server.ps1'
+$prova = Join-Path ([IO.Path]::GetTempPath()) "koi-prova-$PID"
+[void](New-Item -ItemType Directory -Force $prova)
+$file = Join-Path $prova 'config.json'
+
+function Get-PortaLibera {
+  $l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
+  $l.Start(); $n = $l.LocalEndpoint.Port; $l.Stop(); $n
+}
+function Get-Codice([int]$porta, [string]$bearer = '') {
+  $r = [Net.HttpWebRequest]::Create("http://localhost:$porta/api/state"); $r.Proxy = $null; $r.Timeout = 20000
+  if ($bearer) { $r.Headers['Authorization'] = "Bearer $bearer" }
+  try { $a = $r.GetResponse() } catch { $a = $_.Exception.GetBaseException().Response; if (-not $a) { return 0 } }
+  $n = [int]$a.StatusCode; $a.Close(); $n
+}
+function Test-Avvio([bool]$conToken) {
+  @{ url = 'http://localhost:9'; impronta = ''; nodo = ''
+     token = (ConvertTo-SecureString 'finto@pve!prova=00000000-0000-0000-0000-000000000000' -AsPlainText -Force | ConvertFrom-SecureString)
+  } | ConvertTo-Json | Set-Content -LiteralPath $file -Encoding UTF8
+  $bearer = ''
+  if ($conToken) { $bearer = @(& $exe -NoProfile -ExecutionPolicy Bypass -File $server -Config $file -TokenApi prova)[-1] }
+  $porta = Get-PortaLibera
+  $p = Start-Process $exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$server`" -Config `"$file`" -Porta $porta -NoBrowser" -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $prova 'uscita.txt') -RedirectStandardError (Join-Path $prova 'errori.txt')
+  try {
+    $senza = 0
+    for ($i = 0; $i -lt 60 -and -not $senza -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 500; $senza = Get-Codice $porta }
+    if ($conToken) {
+      Assert-Uguale 'avvio con token API: senza token' $senza 401
+      Assert-Uguale 'avvio con token API: con il token' (Get-Codice $porta $bearer) 200
+    } else {
+      Assert-Uguale 'avvio senza sezione accesso: dashboard aperta' $senza 200
+    }
+  } finally {
+    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+    [void]$p.WaitForExit(5000)
+  }
+}
+try { Test-Avvio $false; Test-Avvio $true }
+finally { Remove-Item -LiteralPath $prova -Recurse -Force -ErrorAction SilentlyContinue }
+
 if ($script:falliti) { "$($script:falliti) prove non superate"; exit 1 }
 'tutte le prove superate'
