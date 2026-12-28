@@ -452,6 +452,9 @@ def gestore(memoria, nomi, accesso=None):
                 return self.rispondi(200, "application/json", memoria.json())
             self.rispondi(404, "text/plain", b"")
 
+        def do_HEAD(self):
+            self.do_GET()
+
         def do_POST(self):
             p = self.path.split("?")[0]
             if not self._host_ok():
@@ -497,7 +500,8 @@ def gestore(memoria, nomi, accesso=None):
             for k, v in intestazioni:
                 self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(corpo)
+            if self.command != "HEAD":
+                self.wfile.write(corpo)
 
         def log_message(self, *a):
             pass

@@ -539,7 +539,7 @@ function Send-Risposta($x, [int]$codice, [string]$tipo, [string]$corpo, [string]
   $x.Response.Headers['X-Frame-Options'] = 'DENY'
   if ($cookie) { $x.Response.AppendHeader('Set-Cookie', $cookie) }
   $x.Response.ContentLength64 = $b.Length
-  $x.Response.OutputStream.Write($b, 0, $b.Length)
+  if ($x.Request.HttpMethod -ne 'HEAD') { $x.Response.OutputStream.Write($b, 0, $b.Length) }
 }
 
 function Send-Json($x, [int]$codice, $oggetto, [string]$cookie = '') {
@@ -583,7 +583,7 @@ try {
       $percorso = $x.Request.Url.AbsolutePath
       if ($ascolto -ne 'locale' -and -not (Test-HostAmmesso $x.Request)) {
         Send-Risposta $x 403 'text/plain; charset=utf-8' ''
-      } elseif ($metodo -eq 'GET') {
+      } elseif ($metodo -eq 'GET' -or $metodo -eq 'HEAD') {
         if ($percorso -eq '/') {
           Send-Risposta $x 200 'text/html; charset=utf-8' ([IO.File]::ReadAllText($pagina).Replace('<body>', '<body data-live>'))
         } elseif ($percorso -eq '/api/state') {

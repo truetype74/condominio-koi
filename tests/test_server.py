@@ -75,6 +75,10 @@ def chiedi(riga, host="condominio"):
     stato, corpo, _ = richiesta(riga, host)
     return stato, corpo
 assert chiedi("GET /api/state")[0] == 200 and b'"jellyfin"' in chiedi("GET /api/state")[1]
+st, corpo, testate = richiesta("HEAD /", host="condominio")
+assert st == 200 and corpo == b"" and int(testate["content-length"]) > 0
+st, corpo, testate = richiesta("HEAD /api/state", host="condominio")
+assert st == 200 and corpo == b"" and int(testate["content-length"]) > 0
 assert [chiedi("GET /etc/passwd")[0], chiedi("GET /../server.py")[0], chiedi("POST /")[0], chiedi("GET /", "evil.example")[0]] == [404, 404, 404, 403]
 
 # accesso: password, TOTP, sessione, token API, limite tentativi
