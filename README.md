@@ -6,7 +6,7 @@
 
 Dashboard in pixel art per server Proxmox VE. Il server è un condominio: a colpo d'occhio si vede chi è acceso, chi è sotto sforzo e quanta rete passa.
 
-La dashboard legge soltanto: non può avviare, fermare o modificare nulla.
+Cliccando una macchina si apre la sua scheda, in stile anni '90. La dashboard di suo legge soltanto. Se le abiliti, le levette della scheda accendono, spengono e riavviano, chiedendo ogni volta la password di root di Proxmox ([come funziona](LEGGIMI.md#levette)).
 
 > Progetto indipendente: non è un prodotto Proxmox e non è affiliato a Proxmox Server Solutions GmbH, né approvato o sponsorizzato da essa. Proxmox® è un marchio registrato di Proxmox Server Solutions GmbH, citato solo per indicare la compatibilità.
 
@@ -60,10 +60,10 @@ Su Windows si usa `installa-windows.ps1` direttamente dal PC, senza Python e sen
 Nulla è legato a un server particolare: macchine, risorse e dischi arrivano dall'API di Proxmox. L'installatore richiede:
 
 - un bridge con indirizzo IPv4 (`vmbr0`, oppure `BRIDGE=nome`);
-- un DHCP su quella rete;
+- un DHCP su quella rete, oppure un IP fisso (con gateway e VLAN facoltativa);
 - internet, per scaricare il modello Debian.
 
-Finora è stata provata su un solo server, con un nodo. In un cluster mostra solo il nodo su cui è installata; per vederne un altro si imposta `nodo` nella [configurazione](docs/ARCHITETTURA.md). I limiti ancora da superare sono nella [revisione](docs/REVISIONE.md).
+Finora è stata provata su un solo server, con un nodo. In un cluster si sceglie il nodo con i pulsanti sopra la scena (provato solo con un Proxmox finto); `nodo` nella [configurazione](docs/ARCHITETTURA.md) la limita a uno. I limiti ancora da superare sono nella [revisione](docs/REVISIONE.md).
 
 ## Contenuto
 

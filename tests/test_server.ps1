@@ -24,12 +24,12 @@ function Get-Pve([string]$p) {
   throw "chiamata inattesa: $p"
 }
 function Reset-Memoria {
-  $script:permessiOk = $true; $script:nodoLocale = ''; $script:registro = @(); $script:registroT = [datetime]::MinValue
-  $script:cfg = @{ nodo = '' }; foreach ($n in 'rete', 'medie', 'avvio', 'accesi', 'fermati') { Set-Variable $n @{} -Scope Script }
+  $script:permessiOk = $true; $script:nodoLocale = ''; $script:nomiNodi = @(); $script:scelta = @{}
+  $script:cfg = @{ nodo = '' }; foreach ($n in 'rete', 'medie', 'avvio', 'accesi', 'fermati', 'registri') { Set-Variable $n @{} -Scope Script }
 }
 function Get-Sequenza([object[]]$registri) {
   Reset-Memoria; $script:stato = 'running'; [void](Read-Proxmox); $script:stato = 'stopped'
-  $esiti = foreach ($r in $registri) { $script:tasks = $r; $script:registroT = [datetime]::MinValue; (Read-Proxmox).guests[0].state }
+  $esiti = foreach ($r in $registri) { $script:tasks = $r; $script:registri = @{}; (Read-Proxmox).guests[0].state }
   $esiti -join ','
 }
 
@@ -55,6 +55,22 @@ Reset-Memoria; $script:cluster = [pscustomobject]@{ type = 'cluster'; name = 'c'
 Assert-Uguale 'nodo che risponde' (Get-Nodo $nodi) 'b'
 $script:cfg = @{ nodo = 'z' }; Assert-Uguale 'nodo configurato' (Get-Nodo $nodi) 'z'
 Reset-Memoria; $script:cluster = $null; Assert-Uguale 'nodo sconosciuto: primo acceso' (Get-Nodo $nodi) 'a'
+
+# Cluster: cadute sui nodi non guardati, selettore e nodo configurato
+function Get-Pve([string]$p) {
+  if ($p -eq '/cluster/resources') { return [pscustomobject]@{ type = 'node'; node = 'a'; status = 'online' }, [pscustomobject]@{ type = 'node'; node = 'b'; status = 'online' }, [pscustomobject]@{ type = 'lxc'; vmid = 8; name = 'su-b'; node = 'b'; status = $script:stato; maxmem = 1GB } }
+  if ($p -eq '/cluster/status') { return [pscustomobject]@{ type = 'node'; name = 'a'; local = 1 } }
+  if ($p -like '/nodes/*/status') { return [pscustomobject]@{ uptime = 1; cpu = 0; cpuinfo = @{ cpus = 1 }; memory = @{ used = 1; total = 2 } } }
+  if ($p -like '/nodes/b/tasks*') { return @() }
+  if ($p -like '*/config') { return [pscustomobject]@{ onboot = 0 } }
+  throw "chiamata inattesa: $p"
+}
+Reset-Memoria; $script:stato = 'running'; [void](Read-Proxmox); $script:stato = 'stopped'
+$d = Read-Proxmox
+Assert-Uguale 'cluster: caduta su un altro nodo' $d.nodes[1].down 1
+Assert-Uguale 'cluster: nodo scelto' (Read-Proxmox 'b').guests[0].state 'down'
+$script:cfg = @{ nodo = 'a' }
+Assert-Uguale 'cluster: nodo configurato' (Read-Proxmox 'b').node 'a'
 
 # Funzioni di sicurezza C# e autenticazione
 $sorgente = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\server.ps1')
@@ -108,6 +124,35 @@ function Get-Codice([int]$porta, [string]$bearer = '') {
   try { $a = $r.GetResponse() } catch { $a = $_.Exception.GetBaseException().Response; if (-not $a) { return 0 } }
   $n = [int]$a.StatusCode; $a.Close(); $n
 }
+# Comandi: password di root, blocchi e verifica in due passaggi
+Reset-Memoria; $script:tentativiMax = 2; $script:bloccoSec = 60; $script:comandiErrati = @{}
+$script:cfg = @{ nodo = ''; comandi = $true; bloccati = @(104) }
+$script:tfa = $false; $script:inviati = @()
+function Get-Pve([string]$p) {
+  [pscustomobject]@{ type = 'lxc'; vmid = 101; node = 'a'; status = 'running' }, [pscustomobject]@{ type = 'lxc'; vmid = 102; node = 'a'; status = 'running'; tags = 'rete;koi-bloccato' }, [pscustomobject]@{ type = 'qemu'; vmid = 104; node = 'a'; status = 'running' }
+}
+function Send-Pve([string]$percorso, $campi, [string]$ticket = '', [string]$csrf = '') {
+  $script:inviati += $percorso
+  if ($percorso -ne '/access/ticket') { return @{ stato = 200; motivo = 'OK'; dati = 'UPID' } }
+  if ($campi['tfa-challenge']) { if ($campi.password -ne 'totp:123456') { return @{ stato = 401 } } }
+  elseif ($campi.password -ne 'rootpw') { return @{ stato = 401 } }
+  elseif ($script:tfa) { return @{ stato = 200; dati = [pscustomobject]@{ ticket = 'PVE:!tfa!x'; NeedTFA = 1 } } }
+  @{ stato = 200; dati = [pscustomobject]@{ ticket = 'PVE:buono'; CSRFPreventionToken = 'c' } }
+}
+Assert-Uguale 'comando riuscito' (Invoke-Comando 'x' 101 'shutdown' 'rootpw' '').stato 200
+Assert-Uguale 'percorso del comando' $script:inviati[-1] '/nodes/a/lxc/101/status/shutdown'
+$script:inviati = @()
+Assert-Uguale 'blocco da tag' (Invoke-Comando 'x' 102 'shutdown' 'rootpw' '').stato 403
+Assert-Uguale 'blocco da configurazione' (Invoke-Comando 'x' 104 'shutdown' 'rootpw' '').stato 403
+Assert-Uguale 'stato sbagliato' (Invoke-Comando 'x' 101 'start' 'rootpw' '').stato 409
+Assert-Uguale 'password mai inviata' $script:inviati.Count 0
+$script:tfa = $true
+Assert-Uguale 'serve il codice' (Invoke-Comando 'x' 101 'reboot' 'rootpw' '').risposta.totp $true
+Assert-Uguale 'codice giusto' (Invoke-Comando 'x' 101 'reboot' 'rootpw' '123456').stato 200
+[void](Invoke-Comando 'y' 101 'reboot' 'no' ''); [void](Invoke-Comando 'y' 101 'reboot' 'no' '')
+Assert-Uguale 'troppi tentativi' (Invoke-Comando 'y' 101 'reboot' 'rootpw' '123456').stato 429
+$script:cfg = @{ nodo = '' }; Assert-Uguale 'comandi disattivati' (Invoke-Comando 'x' 101 'reboot' 'rootpw' '').stato 403
+
 function Test-Avvio([bool]$conToken) {
   @{ url = 'http://localhost:9'; impronta = ''; nodo = ''
      token = (ConvertTo-SecureString 'finto@pve!prova=00000000-0000-0000-0000-000000000000' -AsPlainText -Force | ConvertFrom-SecureString)

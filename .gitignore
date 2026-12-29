@@ -10,3 +10,4 @@ prova-da-fuori.ps1
 __pycache__/
 *.pyc
 *.log
+Caddyfile.condominio

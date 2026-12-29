@@ -2,6 +2,19 @@
 
 Dashboard in pixel art di un nodo Proxmox. L'elenco di LXC e VM arriva dal server: il palazzo si costruisce da solo e si aggiorna quando ne aggiungi o togli.
 
+## La scheda di una macchina
+
+Cliccando un appartamento, una casetta o una carpa (o con il pulsante "Apri la scheda") si apre una finestra con stato, CPU, RAM, disco e, se abilitate, le levette per accendere, spegnere e riavviare. Si chiude con la × o con Esc. Per le VM Proxmox non conosce lo spazio occupato: si vede solo quello assegnato.
+
+### Levette
+
+Sono **disattivate** finché non le abiliti (lo chiede il wizard, oppure `bash aggiorna.sh --comandi` per un LXC, `server.py --comandi` sul desktop, `Avvia.cmd -Comandi` su Windows).
+
+- Ogni azione chiede la **password di `root@pam`** di Proxmox, e il codice a 6 cifre se root usa la verifica in due passaggi (solo TOTP, non le chiavi di sicurezza). La password non viene salvata né scritta nei log.
+- Funzionano solo se la pagina è aperta **via HTTPS** (dietro un proxy con `fidati_proxy`) o **dal computer stesso**: in HTTP sulla rete di casa la password viaggerebbe in chiaro.
+- Lo spegnimento è quello pulito (come "Shutdown" in Proxmox).
+- **Macchine bloccate:** aggiungi in Proxmox il tag `koi-bloccato`, oppure scegli i numeri nel configuratore. L'LXC della dashboard è bloccato da solo. Il blocco vale per la dashboard, non per Proxmox.
+
 ## Installare su Linux
 
 Lo stesso `installa.sh` sceglie il tipo di installazione in base alla macchina:
@@ -29,7 +42,16 @@ Serve Python 3.9 o successivo, nessuna dipendenza aggiuntiva. L'installatore cop
 3. Leggi il riepilogo e rispondi `s`. L'installatore crea un LXC Debian senza privilegi (1 core, 256 MB, 2 GB) con avvio automatico e l'utente `condominio@pve` con un token in sola lettura (`PVEAuditor`). Poi parte il wizard di accesso.
 4. Alla fine stampa l'indirizzo da aprire.
 
-Per scegliere disco o rete dell'LXC: `STORAGE=local-zfs BRIDGE=vmbr1 bash installa.sh --lxc`. Il numero dell'LXC è mostrato nel riepilogo finale.
+L'installatore chiede anche la rete dell'LXC: DHCP (basta Invio) oppure un IP fisso con gateway e DNS, e una VLAN facoltativa. Le stesse scelte si possono passare come variabili, insieme a disco e bridge:
+
+```bash
+STORAGE=local-zfs BRIDGE=vmbr1 bash installa.sh --lxc
+IP_LXC=192.168.1.50/24 GATEWAY=192.168.1.1 VLAN=20 bash installa.sh --lxc
+```
+
+Se il bridge scelto non ha un IPv4, o Proxmox va raggiunto a un altro indirizzo, usa `PVE_IP=...`. Prima di creare il token l'installatore verifica che l'LXC raggiunga Proxmox sulla porta 8006. Il numero dell'LXC è mostrato nel riepilogo finale.
+
+Con le opzioni Caddy (3, 4, 5) il wizard prepara il `Caddyfile` da copiare sul server di Caddy: `Caddyfile.condominio` nella cartella del progetto (LXC), `~/.config/condominio-koi/Caddyfile` (desktop) o `%APPDATA%\CondominioKoi\Caddyfile` (Windows).
 
 Da fuori casa non esporla mai in HTTP: il wizard propone Caddy/HTTPS sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve (con avviso se Tailscale non risulta installato) e una modalità manuale per l'utente esperto, con le avvertenze per ogni caso. Dettagli, password, TOTP, token API e nomi consentiti in [docs/CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) e [docs/SICUREZZA.md](docs/SICUREZZA.md).
 
@@ -42,7 +64,7 @@ cd /root/condominio-koi
 bash aggiorna.sh
 ```
 
-Lo script trova l'LXC con hostname `condominio` (oppure usa `LXC=NUMERO bash aggiorna.sh`), sostituisce `server.py` e `index.html` in `/opt/condominio`, riavvia il servizio e controlla che risponda. La configurazione in `/etc/condominio/config.json` non viene toccata.
+Lo script trova l'LXC con hostname `condominio` (oppure usa `LXC=NUMERO bash aggiorna.sh`), sostituisce `server.py` e `index.html` in `/opt/condominio`, riavvia il servizio e controlla che risponda. Le impostazioni di accesso in `/etc/condominio/config.json` non vengono toccate: lo script aggiunge solo il numero dell'LXC (`proprio`), per bloccarne le levette. Con `bash aggiorna.sh --comandi` abiliti le levette e scegli le macchine da bloccare.
 
 Se vuoi aggiornare anche come viene esposta la dashboard (senza wizard interattivo), aggiungi una modalità e il dominio pubblico:
 
@@ -114,6 +136,7 @@ Dopo l'installazione si usa `%LOCALAPPDATA%\Programs\CondominioKoi\Avvia.cmd`. P
 
 ## Come si leggono i dati
 
+- **Cluster:** con più nodi compaiono i pulsanti per scegliere quale palazzo guardare; accanto al nome si vede se è spento o quante macchine sono cadute. La scelta resta memorizzata nel browser. Se in configurazione è scritto `nodo`, si vede solo quello.
 - **CPU:** media di circa 30 secondi, in percentuale dei core assegnati.
 - **Rete:** traffico totale, anche tra LXC e verso la rete di casa. Proxmox aggiorna i contatori circa ogni 10 secondi.
 - **Dischi:** lo spazio di archiviazione più pieno del nodo.

@@ -231,6 +231,14 @@ switch ($scelta) {
 }
 Salva-Config $cfg
 
+# Caddyfile pronto per le modalita' con Caddy
+if ($scelta -in '3', '4', '5') {
+  $destinazioneProxy = switch ($scelta) { '3' { '127.0.0.1' } '4' { $ipZeroTier } '5' { $ipTailscale } }
+  $caddyfile = Join-Path (Split-Path $Config) 'Caddyfile'
+  [IO.File]::WriteAllText($caddyfile, "$dominioAccesso {`n`treverse_proxy ${destinazioneProxy}:$Porta`n}`n")
+  Write-Host "Caddyfile pronto: $caddyfile (copialo sul server dove gira Caddy)"
+}
+
 if ($vuolePassword) {
   $cambia = $true
   if ($haPassword) { $cambia = Si "La password e' gia' impostata. Vuoi cambiarla?" $false }
@@ -265,6 +273,10 @@ if ($haPassword) {
     }
     $null = Esegui-Server @('-Config', $Config, '-TokenApi', $nomeTok)
   }
+}
+
+if (Si "Vuoi decidere ora sulle levette di accensione e spegnimento (chiedono la password di root)?" $false) {
+  $null = Esegui-Server @('-Config', $Config, '-Comandi')
 }
 
 if (-not $NoAvvio) {

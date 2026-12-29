@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # Copyright 2026 truetype74
 # SPDX-License-Identifier: Apache-2.0
-"""Condominio Koi - backend in sola lettura, da tenere in un LXC.
+"""Condominio Koi - backend da tenere in un LXC.
 
-Legge l'API di Proxmox (solo richieste GET) e la passa alla pagina. Nessuna dipendenza
-oltre a Python 3.9+. Configurazione in JSON: url, impronta (SHA-256 del certificato), token, nodo.
+Legge l'API di Proxmox (con il token solo richieste GET) e la passa alla pagina. I comandi
+di accensione e spegnimento, se abilitati, si eseguono con la password di root scritta
+ogni volta, mai con il token. Nessuna dipendenza oltre a Python 3.9+. Configurazione in
+JSON: url, impronta (SHA-256 del certificato), token, nodo.
 """
 import base64
 import getpass
@@ -25,7 +27,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 
@@ -45,39 +47,76 @@ class Pve:
             raise SystemExit("Manca l'impronta SHA-256 del certificato di Proxmox.")
         self.auth = "PVEAPIToken=" + cfg["token"]
 
-    def get(self, percorso):
-        """Unico metodo verso Proxmox: GET. Il certificato si controlla prima di inviare il token."""
+    def _richiesta(self, metodo, percorso, intestazioni, corpo=None, attesa=6):
+        """Il certificato si controlla prima di inviare token o password."""
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE  # sostituito dal confronto dell'impronta qui sotto
-        c = http.client.HTTPSConnection(self.host, self.porta, timeout=6, context=ctx)
+        c = http.client.HTTPSConnection(self.host, self.porta, timeout=attesa, context=ctx)
         try:
             c.connect()
             vista = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest()
             if not hmac.compare_digest(vista, self.impronta):
-                raise Errore("Il certificato di Proxmox è cambiato: token non inviato. Se lo hai rinnovato tu, aggiorna l'impronta.")
-            c.request("GET", "/api2/json" + percorso, headers={"Authorization": self.auth})
+                raise Errore("Il certificato di Proxmox è cambiato: non invio credenziali. Se lo hai rinnovato tu, aggiorna l'impronta.")
+            c.request(metodo, "/api2/json" + percorso, body=corpo, headers=intestazioni)
             r = c.getresponse()
-            corpo = r.read()
+            return r.status, r.reason, r.read()
         except (OSError, http.client.HTTPException):
             raise Errore("Proxmox non è raggiungibile.") from None
         finally:
             c.close()
-        if r.status == 401:
+
+    def get(self, percorso):
+        """Con il token solo GET."""
+        stato, _, corpo = self._richiesta("GET", percorso, {"Authorization": self.auth})
+        if stato == 401:
             raise Errore("Proxmox ha rifiutato il token (401). Controlla ID e segreto.")
-        if r.status == 403:
+        if stato == 403:
             raise Errore("Al token manca un permesso di lettura (403).")
-        if r.status != 200:
-            raise Errore(f"Proxmox ha risposto con errore {r.status}.")
+        if stato != 200:
+            raise Errore(f"Proxmox ha risposto con errore {stato}.")
         return json.loads(corpo)["data"]
+
+    def post(self, percorso, campi=None, ticket="", csrf=""):
+        """POST per l'accesso di root e per i comandi. Restituisce (stato, motivo, dati)."""
+        intestazioni = {"Content-Type": "application/x-www-form-urlencoded"}
+        if ticket:
+            intestazioni["Cookie"] = "PVEAuthCookie=" + quote(ticket, safe="")
+            intestazioni["CSRFPreventionToken"] = csrf
+        stato, motivo, corpo = self._richiesta("POST", percorso, intestazioni, urlencode(campi or {}), attesa=20)
+        try:
+            dati = json.loads(corpo).get("data")
+        except (ValueError, AttributeError):
+            dati = None
+        return stato, motivo, dati
+
+
+TAG_BLOCCO = "koi-bloccato"
+AZIONI = {"start": "accensione", "shutdown": "spegnimento", "reboot": "riavvio"}
+
+
+def numeri(valori):
+    """Numeri di macchina scritti in configurazione; le voci non valide si ignorano."""
+    return {int(v) for v in valori or [] if str(v).strip().isdigit()}
+
+
+def blocco_di(o, bloccati=(), proprio=0):
+    """Perché le levette sono bloccate: tag, dashboard, config; stringa vuota se libere."""
+    if TAG_BLOCCO in re.split(r"[;, ]+", str(o.get("tags") or "").lower()):
+        return "tag"
+    if proprio and int(o["vmid"]) == proprio:
+        return "dashboard"
+    return "config" if int(o["vmid"]) in bloccati else ""
 
 
 class Lettore:
-    def __init__(self, get, nodo=""):
+    def __init__(self, get, nodo="", bloccati=(), proprio=0):
         self.get, self.nodo = get, nodo
+        self.bloccati, self.proprio = numeri(bloccati), int(proprio or 0)
+        self.fisso, self.nomi_nodi = bool(nodo), set()  # nodo scritto in configurazione: si vede solo quello
         self.permessi_ok = False
         self.rete, self.medie, self.avvio = {}, {}, {}
-        self.accesi, self.fermati, self.registro = set(), {}, (None, -99.0)
+        self.accesi, self.fermati, self.registro = set(), {}, {}
 
     def controlla_permessi(self):
         # Il token deve poter solo leggere: tutti i privilegi di PVEAuditor finiscono in .Audit
@@ -92,9 +131,11 @@ class Lettore:
     def velocita(self, k, giu, su, ora):
         """Mb/s dai contatori, che Proxmox aggiorna circa ogni 10 secondi."""
         v = self.rete.get(k)
-        if not v or giu < v["giu"] or su < v["su"]:
-            v = self.rete[k] = {"giu": giu, "su": su, "t": ora, "dl": 0.0, "ul": 0.0}
+        # dopo oltre un minuto senza letture (per esempio guardando un altro nodo) si riparte
+        if not v or giu < v["giu"] or su < v["su"] or ora - v["visto"] > 60:
+            v = self.rete[k] = {"giu": giu, "su": su, "t": ora, "visto": ora, "dl": 0.0, "ul": 0.0}
             return v
+        v["visto"] = ora
         s = ora - v["t"]
         if (giu, su) != (v["giu"], v["su"]):
             if s >= 1:
@@ -114,14 +155,16 @@ class Lettore:
 
     def motivo_arresto(self, k, nodo, ora):
         """voluto, caduta, attesa (riavvio o backup in corso) o ignoto (registro non leggibile)."""
-        if ora - self.registro[1] > 20:
+        registro, letto = self.registro.get(nodo, (None, -99.0))
+        if ora - letto > 20:
             try:
-                self.registro = (self.get(f"/nodes/{nodo}/tasks?source=all&limit=500") or [], ora)
+                registro = self.get(f"/nodes/{nodo}/tasks?source=all&limit=500") or []
             except Errore:
-                self.registro = (None, ora)
-        if self.registro[0] is None:
+                registro = None
+            self.registro[nodo] = (registro, ora)
+        if registro is None:
             return "ignoto"
-        for t in sorted(self.registro[0], key=lambda t: t.get("starttime") or 0, reverse=True):
+        for t in sorted(registro, key=lambda t: t.get("starttime") or 0, reverse=True):
             tipo, in_corso = t.get("type", ""), not t.get("endtime")
             if tipo == "vzdump" and in_corso:
                 return "attesa"
@@ -154,7 +197,7 @@ class Lettore:
         if k in self.accesi:
             self.accesi.discard(k)
             self.fermati[k] = "attesa"
-            self.registro = (None, -99.0)
+            self.registro.pop(nodo, None)
         return "down" if k in self.fermati and self.caduta(k, nodo, ora) else "off"
 
     def avvio_automatico(self, o, k, nodo, ora):
@@ -166,17 +209,35 @@ class Lettore:
                 pass
         return bool(a and a[0])
 
-    def leggi(self, ora=None):
+    def leggi(self, ora=None, richiesto=""):
         if not self.permessi_ok:
             self.controlla_permessi()
         ora = time.monotonic() if ora is None else ora
         tutto = self.get("/cluster/resources") or []
         nodi = [n for n in tutto if n["type"] == "node"]
-        nodo = self.scegli_nodo(nodi)
+        self.nomi_nodi = set() if self.fisso else {n["node"] for n in nodi}
+        nodo = richiesto if richiesto in self.nomi_nodi else self.scegli_nodo(nodi)
         if not nodo:
             raise Errore("Il token non vede nessun nodo acceso.")
-        st = self.get(f"/nodes/{nodo}/status")
-        ospiti = sorted((o for o in tutto if o["type"] in ("lxc", "qemu") and o.get("node") == nodo and not o.get("template")), key=lambda o: o["vmid"])
+        tutti = sorted((o for o in tutto if o["type"] in ("lxc", "qemu") and not o.get("template")), key=lambda o: o["vmid"])
+        ospiti = [o for o in tutti if o.get("node") == nodo]
+        # le cadute si seguono anche sui nodi che nessuno sta guardando
+        cadute = {}
+        for o in tutti:
+            if o.get("node") != nodo and o.get("node") in self.nomi_nodi:
+                if self.stato(o, str(o["vmid"]), o["node"], set(), ora) == "down":
+                    cadute[o["node"]] = cadute.get(o["node"], 0) + 1
+        scelta = {"node": nodo}
+        if len(self.nomi_nodi) > 1:
+            scelta["nodes"] = [{"name": n["node"], "online": n.get("status") == "online", "down": cadute.get(n["node"], 0)}
+                               for n in sorted(nodi, key=lambda n: n["node"])]
+        try:
+            st = self.get(f"/nodes/{nodo}/status")
+        except Errore as e:
+            spento = any(n["node"] == nodo and n.get("status") != "online" for n in nodi)
+            errore = Errore(f"Il nodo {nodo} è spento o non raggiungibile." if spento else str(e))
+            errore.extra = scelta
+            raise errore from None
         pausa = set()
         if any(o["type"] == "qemu" and o.get("status") == "running" for o in ospiti):
             try:
@@ -201,11 +262,16 @@ class Lettore:
                 self.medie.pop(k, None)
                 self.rete.pop(k, None)
             elenco.append({"id": int(o["vmid"]), "name": str(o.get("name") or k), "type": "VM" if o["type"] == "qemu" else "LXC", "state": s,
-                           "auto": s in ("off", "down") and self.avvio_automatico(o, k, nodo, ora), "cores": o.get("maxcpu") or 0, "gb": round(maxmem / 2**30, 2), "cpu": round(cpu, 1), "ram": round(ram, 1), "dl": round(dl, 3), "ul": round(ul, 3)})
+                           "auto": s in ("off", "down") and self.avvio_automatico(o, k, nodo, ora), "cores": o.get("maxcpu") or 0, "gb": round(maxmem / 2**30, 2), "cpu": round(cpu, 1), "ram": round(ram, 1), "dl": round(dl, 3), "ul": round(ul, 3),
+                           # per le VM Proxmox non conosce lo spazio occupato: si manda solo la dimensione
+                           "disk": round((o.get("disk") or 0) / 2**30, 2) if o["type"] == "lxc" else 0, "diskMax": round((o.get("maxdisk") or 0) / 2**30, 2),
+                           "up": int(o.get("uptime") or 0), "lock": blocco_di(o, self.bloccati, self.proprio)})
         dischi = [d for d in tutto if d["type"] == "storage" and d.get("node") == nodo and d.get("maxdisk")]
         pieno = max(dischi, key=lambda d: (d.get("disk") or 0) / d["maxdisk"], default=None)
         mem = st["memory"]
-        return {"ok": True, "time": time.strftime("%H:%M:%S"),
+        if "nodes" in scelta:
+            scelta["nodes"] = [dict(n, down=sum(g["state"] == "down" for g in elenco) if n["name"] == nodo else n["down"]) for n in scelta["nodes"]]
+        return {**scelta, "ok": True, "time": time.strftime("%H:%M:%S"),
                 "host": {"node": nodo, "nodes": len(nodi), "uptime": int(st.get("uptime") or 0), "cores": int(st["cpuinfo"]["cpus"]),
                          "cpu": round(100 * (st.get("cpu") or 0), 1), "ram": round(100 * mem["used"] / mem["total"], 1),
                          "disk": round(100 * (pieno.get("disk") or 0) / pieno["maxdisk"], 1) if pieno else 0, "diskName": pieno["storage"] if pieno else ""},
@@ -368,24 +434,115 @@ class Accesso:
         return any(hmac.compare_digest(impronta, atteso) for _, atteso in self.token)
 
 
+class Comandi:
+    """Accensione, spegnimento e riavvio. Ogni azione richiede la password di root@pam:
+    serve solo a ottenere un ticket da Proxmox, usato subito e mai salvato."""
+
+    def __init__(self, pve, cfg, adesso=None):
+        self.pve = pve
+        self.attivi = cfg.get("comandi") is True
+        self.in_chiaro = cfg.get("comandi_http") is True
+        self.bloccati, self.proprio = numeri(cfg.get("bloccati")), int(cfg.get("proprio") or 0)
+        self.nodo = str(cfg.get("nodo") or "")
+        acc = cfg.get("accesso") or {}
+        self.tentativi_max = max(1, int(acc.get("tentativi", 5)))
+        self.attesa = max(1.0, float(acc.get("blocco_minuti", 15)) * 60.0)
+        self._ora = adesso or time.monotonic
+        self._blocco = threading.Lock()
+        self.falliti = {}
+
+    def esegui(self, ip, vmid, azione, password, codice=""):
+        """Restituisce (stato HTTP, risposta) e scrive nel log chi ha chiesto cosa, senza segreti."""
+        if not self.attivi:
+            return 403, {"ok": False, "errore": "I comandi sono disattivati in configurazione."}
+        if azione not in AZIONI or not isinstance(vmid, int) or not isinstance(password, str) or not password:
+            return 400, {"ok": False, "errore": "Richiesta non valida."}
+        with self._blocco:
+            v = self.falliti.get(ip)
+            if v and v["fino"] > self._ora():
+                return 429, {"ok": False, "errore": "Troppi tentativi. Riprova più tardi."}
+        try:
+            stato, risposta, nome = self._esegui(ip, vmid, azione, password, str(codice or "").strip())
+        except Errore as e:
+            stato, risposta, nome = 502, {"ok": False, "errore": str(e)}, ""
+        print(f"comando: {AZIONI[azione]} di {vmid} {nome!r} da {ip!r}: {'inviato' if risposta['ok'] else risposta['errore']!r}", flush=True)
+        return stato, risposta
+
+    def _fallito(self, ip):
+        with self._blocco:
+            v = self.falliti.setdefault(ip, {"n": 0, "fino": 0})
+            v["n"] += 1
+            if v["n"] >= self.tentativi_max:
+                v.update(n=0, fino=self._ora() + self.attesa)
+
+    def _ticket(self, ip, password, codice):
+        campi = {"username": "root@pam", "password": password}
+        stato, _, dati = self.pve.post("/access/ticket", campi)
+        if stato == 200 and dati and dati.get("NeedTFA"):
+            if not re.fullmatch(r"[0-9]{6}", codice):
+                return None, (401, {"ok": False, "totp": True, "errore": "Root usa la verifica in due passaggi: scrivi il codice a 6 cifre."})
+            stato, _, dati = self.pve.post("/access/ticket", {"username": "root@pam", "password": "totp:" + codice, "tfa-challenge": dati["ticket"]})
+        if stato == 401:
+            self._fallito(ip)
+            return None, (401, {"ok": False, "errore": "Password di root o codice non validi."})
+        if stato != 200 or not dati or not dati.get("ticket") or dati.get("NeedTFA"):
+            raise Errore(f"Proxmox non ha concesso l'accesso (errore {stato}).")
+        with self._blocco:
+            self.falliti.pop(ip, None)
+        return dati, None
+
+    def _esegui(self, ip, vmid, azione, password, codice):
+        # la macchina si cerca con il token: nodo, tipo e blocchi non li decide il browser
+        o = next((o for o in self.pve.get("/cluster/resources") or []
+                  if o.get("type") in ("lxc", "qemu") and o.get("vmid") == vmid and not o.get("template")), None)
+        if not o or (self.nodo and o.get("node") != self.nodo):
+            return 404, {"ok": False, "errore": "Macchina non trovata."}, ""
+        nome = str(o.get("name") or vmid)
+        if blocco_di(o, self.bloccati, self.proprio):
+            return 403, {"ok": False, "errore": "Questa macchina ha le levette bloccate."}, nome
+        if o.get("status") != ("stopped" if azione == "start" else "running"):
+            return 409, {"ok": False, "errore": "La macchina non è nello stato giusto per questo comando."}, nome
+        dati, rifiuto = self._ticket(ip, password, codice)
+        if rifiuto:
+            return rifiuto[0], rifiuto[1], nome
+        stato, motivo, _ = self.pve.post(f"/nodes/{o['node']}/{o['type']}/{vmid}/status/{azione}",
+                                         ticket=dati["ticket"], csrf=dati.get("CSRFPreventionToken", ""))
+        if stato != 200:
+            return 502, {"ok": False, "errore": f"Proxmox ha rifiutato il comando: {str(motivo)[:200] or stato}"}, nome
+        return 200, {"ok": True}, nome
+
+
 class Memoria:
-    """Una sola lettura ogni 4 secondi, qualunque sia il numero di schermi aperti."""
+    """Una sola lettura ogni 4 secondi per nodo, qualunque sia il numero di schermi aperti."""
 
     def __init__(self, lettore):
-        self.lettore, self.blocco, self.t, self.dati = lettore, threading.Lock(), -99.0, b""
+        self.lettore, self.blocco, self.letture = lettore, threading.Lock(), {}
 
-    def json(self):
+    def dimentica(self):
+        """Dopo un comando la prossima richiesta rilegge subito."""
         with self.blocco:
-            if time.monotonic() - self.t >= 4:
-                try:
-                    d = self.lettore.leggi()
-                except Errore as e:
-                    d = {"ok": False, "error": str(e)}
-                except Exception as e:  # risposta inattesa: la pagina mostra la nebbia, il dettaglio va nel log
-                    print("errore:", repr(e), file=sys.stderr, flush=True)
-                    d = {"ok": False, "error": "Risposta di Proxmox non riconosciuta."}
-                self.dati, self.t = json.dumps(d, ensure_ascii=False).encode(), time.monotonic()
-            return self.dati
+            self.letture.clear()
+
+    def json(self, nodo=""):
+        with self.blocco:
+            if nodo and not self.lettore.nomi_nodi:
+                self._leggi("")
+            # solo nomi di nodi veri: un indirizzo inventato non deve creare nuove letture
+            return self._leggi(nodo if nodo in self.lettore.nomi_nodi else "")
+
+    def _leggi(self, nodo):
+        t, dati = self.letture.get(nodo, (-99.0, b""))
+        if time.monotonic() - t >= 4:
+            try:
+                d = self.lettore.leggi(richiesto=nodo)
+            except Errore as e:
+                d = {**getattr(e, "extra", {}), "ok": False, "error": str(e)}
+            except Exception as e:  # risposta inattesa: la pagina mostra la nebbia, il dettaglio va nel log
+                print("errore:", repr(e), file=sys.stderr, flush=True)
+                d = {"ok": False, "error": "Risposta di Proxmox non riconosciuta."}
+            dati = json.dumps(d, ensure_ascii=False).encode()
+            self.letture[nodo] = (time.monotonic(), dati)
+        return dati
 
 
 def host_ammesso(valore, nomi):
@@ -401,7 +558,7 @@ def host_ammesso(valore, nomi):
         return h in nomi or h.endswith((".local", ".lan", ".home.arpa", ".internal"))
 
 
-def gestore(memoria, nomi, accesso=None):
+def gestore(memoria, nomi, accesso=None, comandi=None):
     class H(BaseHTTPRequestHandler):
         timeout = 15
 
@@ -415,6 +572,20 @@ def gestore(memoria, nomi, accesso=None):
         def _https(self):
             return bool(accesso and accesso.fidati_proxy
                         and (self.headers.get("X-Forwarded-Proto") or "").lower() == "https")
+
+        def _canale_sicuro(self):
+            """La password di root viaggia solo su HTTPS o dal computer stesso."""
+            if self._https() or (comandi and comandi.in_chiaro):
+                return True
+            inoltrata = any(self.headers.get(h) for h in ("X-Forwarded-For", "X-Forwarded-Proto", "Forwarded"))
+            ip = self.client_address[0] if self.client_address else ""
+            return ip in ("127.0.0.1", "::1") and not inoltrata
+
+        def _comandi(self):
+            """Intestazione che dice alla pagina se le levette si possono usare."""
+            if not (comandi and comandi.attivi):
+                return {}
+            return {"X-Condominio-Comandi": "attivi" if self._canale_sicuro() else "serve-https"}
 
         def _cookie_sessione(self):
             return leggi_cookie(self.headers.get("Cookie"))
@@ -438,6 +609,7 @@ def gestore(memoria, nomi, accesso=None):
                 with open(os.path.join(CARTELLA, "index.html"), "rb") as f:
                     return self.rispondi(200, "text/html", f.read().replace(b"<body>", b"<body data-live>", 1))
             if p == "/api/state":
+                nodo = parse_qs(urlsplit(self.path).query).get("nodo", [""])[0]
                 if accesso and accesso.attivo:
                     autorizzazione = self.headers.get("Authorization") or ""
                     valido = False
@@ -448,8 +620,8 @@ def gestore(memoria, nomi, accesso=None):
                     if not valido:
                         return self._json(401, {"ok": False, "accesso": True, "totp": accesso.ha_totp},
                                           {"X-Condominio-Accesso": "1"})
-                    return self.rispondi(200, "application/json", memoria.json(), {"X-Condominio-Accesso": "1"})
-                return self.rispondi(200, "application/json", memoria.json())
+                    return self.rispondi(200, "application/json", memoria.json(nodo), {"X-Condominio-Accesso": "1", **self._comandi()})
+                return self.rispondi(200, "application/json", memoria.json(nodo), self._comandi())
             self.rispondi(404, "text/plain", b"")
 
         def do_HEAD(self):
@@ -459,15 +631,22 @@ def gestore(memoria, nomi, accesso=None):
             p = self.path.split("?")[0]
             if not self._host_ok():
                 return self.rispondi(403, "text/plain", b"")
-            if not (accesso and accesso.attivo):
+            protetto = bool(accesso and accesso.attivo)
+            percorsi = (["/api/login", "/api/logout"] if protetto else []) + (["/api/comando"] if comandi else [])
+            if p not in percorsi:
                 return self.rispondi(404, "text/plain", b"")
+            # intestazione non inviabile da un altro sito senza il suo consenso (CORS)
             if self.headers.get("X-Richiesta") != "koi":
                 return self._json(403, {"ok": False, "errore": "Richiesta non valida."})
             if p == "/api/logout":
                 accesso.esci(self._cookie_sessione())
                 return self._json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
-            if p != "/api/login":
-                return self.rispondi(404, "text/plain", b"")
+            if p == "/api/comando":
+                # il token API dà solo lettura: per comandare serve la sessione della pagina
+                if protetto and not accesso.sessione_valida(self._cookie_sessione()):
+                    return self._json(401, {"ok": False, "accesso": True, "errore": "Accedi di nuovo alla dashboard."})
+                if not self._canale_sicuro():
+                    return self._json(403, {"ok": False, "errore": "La password di root viaggia solo su HTTPS o dal computer stesso."})
             try:
                 lunghezza = int(self.headers.get("Content-Length") or "0")
             except ValueError:
@@ -480,6 +659,11 @@ def gestore(memoria, nomi, accesso=None):
                     raise ValueError
             except (ValueError, UnicodeDecodeError):
                 return self._json(400, {"ok": False, "errore": "Richiesta non valida."})
+            if p == "/api/comando":
+                stato, risposta = comandi.esegui(self._ip(), dati.get("id"), str(dati.get("azione")), dati.get("password"), dati.get("codice"))
+                if risposta["ok"]:
+                    memoria.dimentica()
+                return self._json(stato, risposta)
             esito, token = accesso.login(self._ip(), dati.get("password", ""), dati.get("codice", ""))
             if esito == "ok":
                 return self._json(200, {"ok": True}, {"Set-Cookie": self._cookie(token, accesso.sessione)})
@@ -630,6 +814,19 @@ def _chiedi_host(domanda):
         print("Nome non valido: usa solo lettere, cifre, punti e trattini.")
 
 
+def testo_caddyfile(cfg):
+    """Caddyfile per i nomi configurati; stringa vuota se non c'è un sito da pubblicare."""
+    nomi = [n for n in cfg.get("nomi") or [] if re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", str(n))]
+    ascolto = str(cfg.get("ascolto", "rete"))
+    if not nomi or ascolto == "rete":
+        return ""
+    if ascolto == "locale":
+        ascolto = "127.0.0.1"
+    else:
+        ascolto = str(ipaddress.ip_address(ascolto))
+    return f"{', '.join(nomi)} {{\n\treverse_proxy {ascolto}:{int(cfg.get('porta', 8787))}\n}}\n"
+
+
 def _guida_accesso(cfg, scelta, tailscale_ok=True):
     """Istruzioni per l'utente esperto, diverse per ogni modo di esposizione."""
     dominio = (cfg.get("nomi") or ["condominio.example.com"])[0]
@@ -637,18 +834,14 @@ def _guida_accesso(cfg, scelta, tailscale_ok=True):
     porta = cfg.get("porta", 8787)
     if scelta == "3":
         print("\nProssimi passi (Caddy/HTTPS sulla stessa macchina):")
-        print(f"  {dominio} {{")
-        print(f"      reverse_proxy 127.0.0.1:{porta}")
-        print("  }")
+        print(testo_caddyfile(cfg), end="")
         print(f"  - Il backend ascolta solo su 127.0.0.1:{porta}; Caddy deve girare sulla stessa macchina.")
         print("  - Porte 80/443 raggiungibili da internet e DNS del dominio verso questo IP; Caddy emette l'HTTPS.")
         print("  - Se Caddy gira in Docker, un container in rete bridge non vede 127.0.0.1: usa network_mode: host.")
         print("  - Non aprire 8787 né la 8006 di Proxmox e non inoltrare il token Proxmox.")
     elif scelta == "4":
         print("\nProssimi passi (Caddy su un altro server via ZeroTier):")
-        print(f"  {dominio} {{")
-        print(f"      reverse_proxy {ascolto}:{porta}")
-        print("  }")
+        print(testo_caddyfile(cfg), end="")
         print("  - Installa ZeroTier su backend e server Caddy, esegui `zerotier-cli join ID_RETE` e autorizza i nodi (es. in ztncui).")
         print(f"  - Il backend ascolta solo su {ascolto}: verifica dal server Caddy")
         print(f"      curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state   # deve dare 401")
@@ -659,9 +852,7 @@ def _guida_accesso(cfg, scelta, tailscale_ok=True):
         if not tailscale_ok:
             print("\nAvviso: il comando `tailscale` non risulta installato su questa macchina: installalo e avvia `tailscale up`.")
         print("\nProssimi passi (Caddy su un altro server via Tailscale):")
-        print(f"  {dominio} {{")
-        print(f"      reverse_proxy {ascolto}:{porta}")
-        print("  }")
+        print(testo_caddyfile(cfg), end="")
         print("  - Installa Tailscale su backend e server Caddy, accedi allo stesso tailnet; sul backend `tailscale ip -4` deve dare l'IP configurato.")
         print(f"  - Verifica dal server Caddy: curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state (deve dare 401).")
         print("  - Se Caddy è in Docker e non raggiunge l'IP Tailscale, usa network_mode: host.")
@@ -687,6 +878,33 @@ def _guida_accesso(cfg, scelta, tailscale_ok=True):
         print("  - Ogni nome pubblico deve stare in `nomi`, altrimenti il controllo Host risponde 403.")
         print("  - Non esporre 8006 di Proxmox né il token Proxmox e non aprire 8787 in chiaro.")
         print("  - Dopo ogni modifica a config.json riavvia il backend (su LXC: systemctl restart condominio).")
+
+
+def configura_comandi(cfg):
+    """Abilita le levette e sceglie le macchine da non toccare."""
+    print("\nLevette di accensione, spegnimento e riavvio nella finestra di ogni macchina.")
+    print("Ogni azione chiede la password di root di Proxmox; funzionano solo via HTTPS o da questo computer.")
+    cfg["comandi"] = _chiedi("Le abilito?", cfg.get("comandi") is True)
+    if not cfg["comandi"]:
+        return cfg
+    attuali = numeri(cfg.get("bloccati"))
+    try:
+        macchine = sorted((o for o in Pve(cfg).get("/cluster/resources") or [] if o.get("type") in ("lxc", "qemu") and not o.get("template")), key=lambda o: o["vmid"])
+    except (Errore, SystemExit, KeyError) as e:
+        macchine = []
+        print(f"Non riesco a leggere l'elenco delle macchine ({e}).")
+    for o in macchine:
+        motivo = blocco_di(o, attuali, int(cfg.get("proprio") or 0))
+        nota = {"tag": " [bloccata dal tag]", "dashboard": " [bloccata: ospita la dashboard]", "config": " [bloccata]"}.get(motivo, "")
+        print(f"  {o['vmid']:>5}  {o.get('name', '')}{nota}")
+    print(f"Si possono bloccare anche da Proxmox, con il tag {TAG_BLOCCO}.")
+    while True:
+        r = _testo("Numeri da bloccare, separati da virgola (- per nessuno)", ", ".join(map(str, sorted(attuali))) or "-")
+        pezzi = [x for x in re.split(r"[;, ]+", r) if x and x != "-"]
+        if all(x.isdigit() for x in pezzi):
+            cfg["bloccati"] = sorted(numeri(pezzi))
+            return cfg
+        print("Scrivi solo numeri di macchina, per esempio: 100, 105")
 
 
 def configura(percorso):
@@ -871,6 +1089,11 @@ def configura(percorso):
     if accesso.get("totp") and not accesso.get("password"):
         accesso.pop("totp", None)
     cfg["accesso"] = accesso
+    if scelta in ("3", "4", "5"):
+        cfg["caddy"] = True  # gli installatori salvano il Caddyfile
+    else:
+        cfg.pop("caddy", None)
+    configura_comandi(cfg)
     scrivi_config(percorso, cfg)
 
     print(f"\nConfigurazione salvata in {percorso}")
@@ -889,6 +1112,17 @@ def comando(azione, percorso, riposo):
         cfg = leggi_config(percorso)
     except FileNotFoundError:
         raise SystemExit(f"Configurazione non trovata: {percorso}")
+    if azione == "--caddyfile":
+        testo = testo_caddyfile(cfg)
+        if not testo:
+            raise SystemExit("Niente Caddyfile: serve almeno un nome pubblico in `nomi` e `ascolto` locale o su un IP.")
+        print(testo, end="")
+        return
+    if azione == "--comandi":
+        configura_comandi(cfg)
+        scrivi_config(percorso, cfg)
+        print(f"Comandi: {'attivi' if cfg['comandi'] else 'disattivati'}. Riavvia la dashboard per applicare.")
+        return
     accesso = cfg.setdefault("accesso", {})
     if azione == "--password":
         prima = getpass.getpass("Nuova password: ")
@@ -970,9 +1204,11 @@ def main():
     accesso = Accesso(acc_cfg)
     ascolto = str(cfg.get("ascolto", "rete"))
     host = {"locale": "127.0.0.1", "rete": "0.0.0.0"}.get(ascolto, ascolto)
-    memoria = Memoria(Lettore(Pve(cfg).get, cfg.get("nodo", "")))
+    pve = Pve(cfg)
+    memoria = Memoria(Lettore(pve.get, cfg.get("nodo", ""), cfg.get("bloccati"), cfg.get("proprio")))
+    comandi = Comandi(pve, cfg)
     print(f"Condominio Koi su {host}:{porta}" + ("" if accesso.attivo else " (senza password)"), flush=True)
-    ThreadingHTTPServer((host, porta), gestore(memoria, nomi, accesso)).serve_forever()
+    ThreadingHTTPServer((host, porta), gestore(memoria, nomi, accesso, comandi)).serve_forever()
 
 
 if __name__ == "__main__":

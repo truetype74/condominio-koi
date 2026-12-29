@@ -2,7 +2,8 @@
 
 ## Protezioni presenti
 
-- **Sola lettura:** il backend sa fare soltanto richieste GET verso Proxmox. Il token ha il ruolo `PVEAuditor` e, se risulta avere altri privilegi, la dashboard si rifiuta di partire.
+- **Token in sola lettura:** con il token il backend fa soltanto richieste GET. Il token ha il ruolo `PVEAuditor` e, se risulta avere altri privilegi, la dashboard si rifiuta di partire.
+- **Comandi solo con la password di root:** disattivati se non li abiliti. Ogni accensione, spegnimento o riavvio chiede la password di `root@pam` (e il TOTP se presente), che serve a ottenere un ticket usato subito: non viene salvata né scritta nei log. Accettati solo via HTTPS o dal computer stesso, con blocco temporaneo dopo troppi errori.
 - **Certificato:** l'impronta del certificato di Proxmox viene confrontata prima di inviare il token. Se è cambiata, il token non parte.
 - **Token Proxmox nell'LXC:** è in un file leggibile solo dall'utente `condominio`, con cui gira il servizio.
 - **Token Proxmox su Windows:** è cifrato e lo può aprire solo l'utente che l'ha inserito, su quel PC.
@@ -11,6 +12,10 @@
 - **Password, sessioni e token API:** attivabili con la sezione `accesso` di `config.json`. Password salvata come hash PBKDF2-HMAC-SHA256 con sale (`600000` iterazioni), cookie di sessione `HttpOnly` + `SameSite=Strict` (+ `Secure` dietro HTTPS), logout, blocco temporaneo dopo troppi tentativi, token API in sola lettura salvati solo come hash.
 - **TOTP facoltativo:** codice a 6 cifre (RFC 6238) per il secondo fattore. Il segreto Base32 è salvato in `config.json` (da proteggere come il token Proxmox), non in un hash.
 - **CSRF:** le richieste POST richiedono l'header `X-Richiesta: koi` e corpo JSON; il cookie è `SameSite=Strict`.
+
+## Cosa comportano le levette
+
+La password di root passa dal backend: chi riesce a modificare i file della dashboard, o il proxy HTTPS che ha davanti, può intercettarla e controllare l'intero server. Abilita le levette solo se ti fidi di entrambi, proteggi la pagina con password e TOTP, e non usare `comandi_http`.
 
 ## Se la usi solo in rete locale
 

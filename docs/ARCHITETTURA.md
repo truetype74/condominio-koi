@@ -1,8 +1,9 @@
 # Architettura
 
 ```
-browser  --ogni 5 s-->  backend (LXC o Windows)  --solo GET-->  API di Proxmox :8006
+browser  --ogni 5 s-->  backend (LXC o Windows)  --GET------->  API di Proxmox :8006
          GET/HEAD /api/state                       token PVEAuditor
+browser  --comando--->  backend                 --POST------>  ticket di root@pam, usato una volta
 ```
 
 Con l'accesso da fuori casa, tra browser e backend può esserci un reverse proxy HTTPS (per esempio Caddy) o una VPN privata (ZeroTier o Tailscale), come descritto in [CONFIGURAZIONE.md](CONFIGURAZIONE.md).
@@ -26,8 +27,17 @@ Percorsi serviti:
 | `/api/state` | GET, HEAD | lo stato in JSON; richiede sessione o token API se l'accesso è attivo |
 | `/api/login` | POST | `{"password": "...", "codice": "123456"}`; imposta il cookie `koi_sessione` |
 | `/api/logout` | POST | invalida la sessione e cancella il cookie |
+| `/api/comando` | POST | `{"id": 101, "azione": "start\|shutdown\|reboot", "password": "...", "codice": "123456"}`; solo con `comandi: true` |
 
-Proxmox viene letto al massimo una volta ogni 4 secondi, qualunque sia il numero di schermi aperti.
+### Comandi
+
+Il token resta in sola lettura. Per un comando il backend: richiede `X-Richiesta: koi`, la sessione della pagina se l'accesso è attivo (il token API non basta) e un canale sicuro (HTTPS dal proxy fidato o loopback senza intestazioni di inoltro); cerca la macchina con il token e controlla blocchi e stato; ottiene un ticket con `POST /access/ticket` (con `tfa-challenge` e `totp:CODICE` se serve); chiama `POST /nodes/{nodo}/{tipo}/{id}/status/{azione}`. Password errate: blocco temporaneo per IP con gli stessi limiti del login. Ogni richiesta lascia una riga nel log, senza segreti.
+
+`GET /api/state` risponde con `X-Condominio-Comandi: attivi` o `serve-https` quando i comandi sono abilitati. Ogni macchina ha `disk` e `diskMax` (GB; per le VM `disk` è 0), `up` (secondi) e `lock` (`""`, `tag`, `dashboard`, `config`).
+
+Proxmox viene letto al massimo una volta ogni 4 secondi per nodo, qualunque sia il numero di schermi aperti.
+
+`/api/state?nodo=NOME` chiede un nodo preciso; un nome sconosciuto vale come nessun nome. La risposta ha `node` e, in un cluster senza `nodo` configurato, `nodes`: per ciascuno `name`, `online` e `down` (quante macchine cadute). Le cadute vengono seguite su tutti i nodi a ogni lettura, anche su quelli non mostrati.
 
 ## Accesso
 
@@ -103,7 +113,7 @@ Nell'LXC è `/etc/condominio/config.json`:
 | `impronta` | SHA-256 del certificato di Proxmox |
 | `token` | `utente@pve!nome=segreto` |
 | `porta` | facoltativa, 8787 se manca |
-| `nodo` | facoltativa; se manca, il nodo che risponde all'indirizzo di `url` |
+| `nodo` | facoltativa; se indicata si vede solo quel nodo, altrimenti si parte da quello che risponde a `url` |
 | `nomi` | facoltativa, altri nomi host con cui aprire la pagina |
 | `ascolto` | facoltativa: `locale` (127.0.0.1), `rete` (0.0.0.0) o un IP |
 | `fidati_proxy` | facoltativa, `true` solo dietro proxy locale fidato o su canale VPN fidato |
@@ -146,5 +156,7 @@ Oltre 12 LXC ogni VM ha una casetta propria; altrimenti le VM condividono una o 
 - **Numero di persone:** le soglie sono in `need`.
 - **Colori delle carpe:** `KOI`.
 - **Soglie del temporale:** `storm`, nella funzione `sky`.
+
+I caratteri sono incorporati nella pagina: non ci sono richieste esterne.
 
 Il backend rilegge `index.html` a ogni apertura: dopo averlo sostituito basta ricaricare la pagina. Se cambia `server.py`, va riavviato il servizio.

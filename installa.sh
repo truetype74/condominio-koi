@@ -24,8 +24,62 @@ Uso: bash installa.sh [--desktop | --lxc]
   --lxc       crea un LXC Debian sull'host Proxmox (serve root)
   (nessuna)   chiede cosa installare in base alla macchina
 
-Variabili per l'LXC: STORAGE=... BRIDGE=... (es. STORAGE=local-zfs BRIDGE=vmbr1)
+Variabili per l'LXC (quelle di rete, se mancano, vengono chieste):
+  STORAGE=... BRIDGE=...   disco e bridge (es. STORAGE=local-zfs BRIDGE=vmbr1)
+  IP_LXC=dhcp|IP/PREFISSO  indirizzo dell'LXC (es. IP_LXC=192.168.1.50/24)
+  GATEWAY=IP               necessario con un IP fisso
+  VLAN=1-4094              etichetta VLAN; vuota = nessuna
+  DNS=IP                   se manca, quello dell'host
+  PVE_IP=IP                indirizzo di Proxmox, se il bridge non ha un IPv4 utile
 FINE
+}
+
+# --- rete dell'LXC: inizio ---
+valida_ipv4() { python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$1" 2>/dev/null; }
+valida_cidr() {
+  python3 -c 'import ipaddress,sys
+a = sys.argv[1]; i = ipaddress.IPv4Interface(a); n = i.network
+sys.exit(not ("/" in a and 8 <= n.prefixlen <= 30 and i.ip not in (n.network_address, n.broadcast_address)))' "$1" 2>/dev/null
+}
+stessa_rete() { python3 -c 'import ipaddress,sys; i=ipaddress.IPv4Interface(sys.argv[1]); g=ipaddress.IPv4Address(sys.argv[2]); sys.exit(not (g in i.network and g != i.ip))' "$1" "$2" 2>/dev/null; }
+valida_vlan() { [[ "$1" =~ ^[0-9]{1,4}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 4094 )); }
+
+# Imposta IP_LXC, GATEWAY, VLAN e DNS: dalle variabili, altrimenti chiedendo (solo da terminale)
+chiedi_rete() {
+  local interattivo=0; [ -t 0 ] && interattivo=1
+  if [ -z "${IP_LXC+x}" ] && [ "$interattivo" = 1 ]; then
+    read -r -p "Indirizzo dell'LXC: Invio per il DHCP, oppure IP fisso con prefisso (es. 192.168.1.50/24): " IP_LXC
+  fi
+  IP_LXC="${IP_LXC:-dhcp}"
+  if [ "$IP_LXC" != dhcp ]; then
+    valida_cidr "$IP_LXC" || fermati "indirizzo non valido: $IP_LXC (serve la forma 192.168.1.50/24)."
+    if [ -z "${GATEWAY:-}" ] && [ "$interattivo" = 1 ]; then read -r -p "Gateway (es. 192.168.1.1): " GATEWAY; fi
+    [ -n "${GATEWAY:-}" ] || fermati "con un IP fisso serve il gateway (GATEWAY=...)."
+    stessa_rete "$IP_LXC" "$GATEWAY" || fermati "il gateway $GATEWAY non è un altro indirizzo della rete di $IP_LXC."
+    if [ -z "${DNS+x}" ] && [ "$interattivo" = 1 ]; then read -r -p "DNS (Invio: quello dell'host): " DNS; fi
+  else
+    GATEWAY=''
+  fi
+  if [ -z "${VLAN+x}" ] && [ "$interattivo" = 1 ]; then read -r -p "VLAN (Invio: nessuna): " VLAN; fi
+  VLAN="${VLAN:-}"; DNS="${DNS:-}"
+  [ -z "$VLAN" ] || valida_vlan "$VLAN" || fermati "VLAN non valida: $VLAN (da 1 a 4094)."
+  [ -z "$DNS" ] || valida_ipv4 "$DNS" || fermati "DNS non valido: $DNS."
+}
+
+# Valore di --net0 per pct create
+rete_lxc() {
+  local net="name=eth0,bridge=$1,ip=$IP_LXC"
+  [ -z "$GATEWAY" ] || net="$net,gw=$GATEWAY"
+  [ -z "$VLAN" ] || net="$net,tag=$VLAN"
+  echo "$net"
+}
+# --- rete dell'LXC: fine ---
+
+# Salva il Caddyfile se nel wizard è stata scelta una modalità con Caddy
+salva_caddyfile() {
+  python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1])).get("caddy"))' "$2" || return 0
+  python3 "$1" --caddyfile "$2" >"$3"
+  echo "  Caddyfile pronto: $3 (copialo sul server dove gira Caddy)"
 }
 
 installa_desktop() {
@@ -46,6 +100,7 @@ installa_desktop() {
   [ -f "$CONFIG" ] && echo "Trovata configurazione: $CONFIG"
 
   (cd "$DEST" && python3 server.py --configura "$CONFIG")
+  salva_caddyfile "$DEST/server.py" "$CONFIG" "$(dirname "$CONFIG")/Caddyfile"
 
   cat >"$APP_DIR/condominio-koi.desktop" <<EOF
 [Desktop Entry]
@@ -126,17 +181,26 @@ installa_lxc() {
   local CTID
   CTID="$(pvesh get /cluster/nextid | tr -d '"')"
 
+  # Rete dell'LXC: DHCP o indirizzo fisso, VLAN facoltativa
+  chiedi_rete
+  if [ "$IP_LXC" != dhcp ] && ping -c1 -W1 "${IP_LXC%/*}" >/dev/null 2>&1; then
+    fermati "l'indirizzo ${IP_LXC%/*} risponde già: scegline uno libero."
+  fi
+
   # Indirizzo dell'host sul bridge e impronta del certificato, letta dal file locale
   local IP CERT IMPRONTA
-  IP="$(ip -4 -o addr show dev "$BRIDGE" | awk '{split($4,a,"/"); print a[1]; exit}')"
-  [ -n "$IP" ] || fermati "il bridge $BRIDGE non ha un indirizzo IPv4."
+  IP="${PVE_IP:-$(ip -4 -o addr show dev "$BRIDGE" | awk '{split($4,a,"/"); print a[1]; exit}')}"
+  [ -n "$IP" ] || fermati "il bridge $BRIDGE non ha un indirizzo IPv4. Indica quello di Proxmox con PVE_IP=..."
+  valida_ipv4 "$IP" || fermati "indirizzo di Proxmox non valido: $IP"
   CERT=/etc/pve/local/pveproxy-ssl.pem; [ -f "$CERT" ] || CERT=/etc/pve/local/pve-ssl.pem
   IMPRONTA="$(openssl x509 -in "$CERT" -noout -fingerprint -sha256 | cut -d= -f2)"
 
   cat <<RIEPILOGO
 
 Sto per creare:
-  LXC $CTID "condominio" (Debian, senza privilegi, 1 core, 256 MB, disco 2 GB su $STORAGE, rete $BRIDGE con DHCP)
+  LXC $CTID "condominio" (Debian, senza privilegi, 1 core, 256 MB, disco 2 GB su $STORAGE)
+  rete: bridge $BRIDGE, indirizzo $IP_LXC${GATEWAY:+, gateway $GATEWAY}${VLAN:+, VLAN $VLAN}${DNS:+, DNS $DNS}
+  Proxmox letto su https://$IP:8006
   utente $UTENTE con un token in sola lettura (ruolo PVEAuditor)
 
 Subito dopo ti chiederò come vuoi raggiungere la dashboard
@@ -152,8 +216,10 @@ RIEPILOGO
   pveam list "$MODELLI" | grep -q "$MODELLO" || pveam download "$MODELLI" "$MODELLO"
 
   echo "Creo l'LXC $CTID..."
+  local OPZIONI_DNS=()
+  [ -z "$DNS" ] || OPZIONI_DNS=(--nameserver "$DNS")
   pct create "$CTID" "$MODELLI:vztmpl/$MODELLO" --hostname condominio --unprivileged 1 --features nesting=1 \
-    --cores 1 --memory 256 --swap 256 --rootfs "$STORAGE:2" --net0 "name=eth0,bridge=$BRIDGE,ip=dhcp" \
+    --cores 1 --memory 256 --swap 256 --rootfs "$STORAGE:2" --net0 "$(rete_lxc "$BRIDGE")" "${OPZIONI_DNS[@]}" \
     --onboot 1 --description "Dashboard Condominio Koi"
   pct start "$CTID"
   echo "Aspetto la rete..."
@@ -162,8 +228,11 @@ RIEPILOGO
     INDIRIZZO="$(pct exec "$CTID" -- hostname -I 2>/dev/null | tr ' ' '\n' | awk '/^[0-9]+\./ && !v {v=$0} END {print v}')" || true
     [ -n "$INDIRIZZO" ] && break; sleep 1
   done
-  [ -n "$INDIRIZZO" ] || fermati "l'LXC $CTID non ha ricevuto un indirizzo dal DHCP."
-  pct exec "$CTID" -- sh -c 'command -v python3 >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3; }'
+  [ -n "$INDIRIZZO" ] || fermati "l'LXC $CTID non ha un indirizzo IPv4: controlla DHCP, bridge e VLAN."
+  pct exec "$CTID" -- sh -c 'command -v python3 >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3; }' ||
+    fermati "non riesco a installare python3 nell'LXC $CTID: controlla gateway e DNS. Poi 'pct stop $CTID' e rilancia."
+  pct exec "$CTID" -- python3 -c 'import socket,sys; socket.create_connection((sys.argv[1], 8006), 8).close()' "$IP" 2>/dev/null ||
+    fermati "l'LXC $CTID non raggiunge Proxmox su $IP:8006: controlla VLAN, gateway e firewall. Poi 'pct stop $CTID' e rilancia."
 
   echo "Creo il token in sola lettura..."
   pveum user add "$UTENTE" --comment "Dashboard Condominio, sola lettura"
@@ -171,8 +240,8 @@ RIEPILOGO
   # Il segreto passa dal comando al file, senza comparire sullo schermo
   TMP_CONFIG="$(mktemp)"; chmod 600 "$TMP_CONFIG"
   pveum user token add "$UTENTE" "$TOKEN" --privsep 1 --output-format json |
-    python3 -c 'import json,sys; url,imp,porta,ut=sys.argv[1:]; s=json.load(sys.stdin)["value"]; json.dump({"url":url,"impronta":imp,"porta":int(porta),"token":ut+"="+s},sys.stdout)' \
-    "https://$IP:8006" "$IMPRONTA" "$PORTA" "$UTENTE!$TOKEN" >"$TMP_CONFIG" 2>/dev/null ||
+    python3 -c 'import json,sys; url,imp,porta,ut,ct=sys.argv[1:]; s=json.load(sys.stdin)["value"]; json.dump({"url":url,"impronta":imp,"porta":int(porta),"token":ut+"="+s,"proprio":int(ct)},sys.stdout)' \
+    "https://$IP:8006" "$IMPRONTA" "$PORTA" "$UTENTE!$TOKEN" "$CTID" >"$TMP_CONFIG" 2>/dev/null ||
     fermati "creazione del token non riuscita."
   pveum acl modify / --tokens "$UTENTE!$TOKEN" --roles PVEAuditor
 
@@ -183,6 +252,8 @@ RIEPILOGO
   local ASCOLTO NOME_PRIVATO
   ASCOLTO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("ascolto","locale"))' "$TMP_CONFIG")"
   NOME_PRIVATO="$(python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("nomi") or [""])[0])' "$TMP_CONFIG")"
+
+  salva_caddyfile ./server.py "$TMP_CONFIG" "$PWD/Caddyfile.condominio"
 
   echo "Copio la dashboard..."
   TMP_SERVIZIO="$(mktemp)"

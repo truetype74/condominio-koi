@@ -215,23 +215,23 @@ def prova_configura(risposte, password="segreta123"):
         with open(p) as f:
             return json.load(f)
 
-c = prova_configura(["", "2", "n"])
+c = prova_configura(["", "2", "n", "n"])
 assert c["ascolto"] == "rete" and c["nomi"] == [] and "fidati_proxy" not in c
 assert c["token"] == "u@pve!d=abc" and s.verifica_password("segreta123", c["accesso"]["password"])
 assert not c["accesso"].get("totp")
-c = prova_configura(["", "3", "condominio.example.com", "n"])
+c = prova_configura(["", "3", "condominio.example.com", "n", "n"])
 assert c["ascolto"] == "locale" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
-c = prova_configura(["", "4", "10.147.20.20", "condominio.example.com", "n"])
+c = prova_configura(["", "4", "10.147.20.20", "condominio.example.com", "n", "n"])
 assert c["ascolto"] == "10.147.20.20" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
-c = prova_configura(["", "5", "100.64.0.10", "condominio.example.com", "n"])
+c = prova_configura(["", "5", "100.64.0.10", "condominio.example.com", "n", "n"])
 assert c["ascolto"] == "100.64.0.10" and c["fidati_proxy"] is True and c["nomi"] == ["condominio.example.com"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
-c = prova_configura(["", "6", "casa.tail1234.ts.net", "n"])
+c = prova_configura(["", "6", "casa.tail1234.ts.net", "n", "n"])
 assert c["ascolto"] == "locale" and c["fidati_proxy"] is True and c["nomi"] == ["casa.tail1234.ts.net"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
-c = prova_configura(["", "7", "10.147.20.30", "s", "condominio.example.com, altro.example.com", "n"])
+c = prova_configura(["", "7", "10.147.20.30", "s", "condominio.example.com, altro.example.com", "n", "n"])
 assert c["ascolto"] == "10.147.20.30" and c["fidati_proxy"] is True
 assert c["nomi"] == ["condominio.example.com", "altro.example.com"]
 assert s.verifica_password("segreta123", c["accesso"]["password"])
@@ -263,4 +263,137 @@ with tempfile.TemporaryDirectory() as d:
     with contextlib.redirect_stdout(io.StringIO()):
         s.comando("--revoca-token", p, ["casa"])
     assert json.load(open(p))["accesso"]["token"] == []
+# cluster: selettore, cadute sui nodi non guardati, nodo spento, nodo configurato
+stati = {"vmid8": "running"}
+def get_cluster(p):
+    if p == "/access/permissions": return {"/": {"VM.Audit": 1}}
+    if p == "/cluster/resources":
+        return [{"type": "node", "node": "a", "status": "online"}, {"type": "node", "node": "b", "status": "online"}, {"type": "node", "node": "c", "status": "offline"},
+                {"type": "lxc", "vmid": 7, "name": "su-a", "node": "a", "status": "running"}, {"type": "lxc", "vmid": 8, "name": "su-b", "node": "b", "status": stati["vmid8"]}]
+    if p == "/cluster/status": return [{"type": "node", "name": "a", "local": 1}]
+    if p in ("/nodes/a/status", "/nodes/b/status"): return {"cpuinfo": {"cpus": 1}, "memory": {"used": 1, "total": 2}}
+    if p == "/nodes/c/status": raise s.Errore("Proxmox ha risposto con errore 595.")
+    if p.startswith("/nodes/b/tasks"): return []
+    if p.endswith("/config"): return {}
+    raise AssertionError(p)
+l = s.Lettore(get_cluster); d = l.leggi(0)
+assert d["node"] == "a" and [g["name"] for g in d["guests"]] == ["su-a"] and [n["name"] for n in d["nodes"]] == ["a", "b", "c"]
+stati["vmid8"] = "stopped"; d = l.leggi(5)
+assert [n["down"] for n in d["nodes"]] == [0, 1, 0], d["nodes"]                 # caduta vista senza guardare b
+d = l.leggi(10, "b"); assert d["node"] == "b" and d["guests"][0]["state"] == "down" and [n["down"] for n in d["nodes"]] == [0, 1, 0]
+assert l.leggi(15, "inventato")["node"] == "a"
+m = s.Memoria(s.Lettore(get_cluster))
+assert json.loads(m.json("b"))["node"] == "b" and json.loads(m.json("x" * 50))["node"] == "a" and set(m.letture) == {"", "b"}
+spento = json.loads(m.json("c")); assert spento["ok"] is False and "spento" in spento["error"] and spento["node"] == "c" and len(spento["nodes"]) == 3
+fisso = s.Lettore(get_cluster, "a").leggi(0, "b"); assert fisso["node"] == "a" and "nodes" not in fisso   # nodo configurato: si vede solo quello
+st, corpo, _ = richiesta("GET /api/state?nodo=casa")
+assert st == 200 and json.loads(corpo)["node"] == "casa"
+
+# Caddyfile
+assert s.testo_caddyfile({"nomi": ["a.example.com"], "ascolto": "locale"}) == "a.example.com {\n\treverse_proxy 127.0.0.1:8787\n}\n"
+assert s.testo_caddyfile({"nomi": ["a.example.com", "b.example.com"], "ascolto": "10.147.20.20", "porta": 9000}).startswith("a.example.com, b.example.com {\n\treverse_proxy 10.147.20.20:9000")
+assert s.testo_caddyfile({"nomi": [], "ascolto": "locale"}) == "" and s.testo_caddyfile({"nomi": ["a.example.com"], "ascolto": "rete"}) == ""
+assert s.testo_caddyfile({"nomi": ["a.example.com {\n evil"], "ascolto": "locale"}) == ""
+
+# installa.sh: rete dell'LXC (solo le funzioni, senza Proxmox)
+import shutil, subprocess
+if os.name == "posix" and shutil.which("bash"):
+    sorgente = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "installa.sh"), encoding="utf-8").read()
+    funzioni = sorgente[sorgente.index("# --- rete dell'LXC: inizio ---"):sorgente.index("# --- rete dell'LXC: fine ---")]
+    def rete(**variabili):
+        codice = 'set -euo pipefail\nfermati() { echo "ERRORE: $*"; exit 1; }\n' + funzioni + "\nchiedi_rete\nrete_lxc vmbr0\n"
+        r = subprocess.run(["bash", "-c", codice], env={"PATH": os.environ["PATH"], **variabili}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        return r.returncode, r.stdout.strip()
+    assert rete() == (0, "name=eth0,bridge=vmbr0,ip=dhcp")
+    assert rete(IP_LXC="192.168.1.50/24", GATEWAY="192.168.1.1", VLAN="20") == (0, "name=eth0,bridge=vmbr0,ip=192.168.1.50/24,gw=192.168.1.1,tag=20")
+    for sbagliato in ({"IP_LXC": "192.168.1.50"}, {"IP_LXC": "192.168.1.50/24"}, {"IP_LXC": "192.168.1.50/24", "GATEWAY": "192.168.2.1"},
+                      {"IP_LXC": "192.168.1.0/24", "GATEWAY": "192.168.1.1"}, {"VLAN": "4095"}, {"VLAN": "20,firewall=0"}, {"DNS": "a.b"}):
+        assert rete(**sbagliato)[0] == 1, sbagliato
+# comandi: password di root, blocchi, canale sicuro
+class PveFinto:
+    def __init__(self, tfa=False):
+        self.tfa, self.inviati = tfa, []
+        self.macchine = [{"type": "lxc", "vmid": 101, "name": "a", "node": "casa", "status": "running", "disk": 2**30, "maxdisk": 4 * 2**30, "uptime": 60},
+                         {"type": "lxc", "vmid": 102, "name": "dns", "node": "casa", "status": "running", "tags": "rete;koi-bloccato"},
+                         {"type": "lxc", "vmid": 103, "name": "koi", "node": "casa", "status": "running"},
+                         {"type": "qemu", "vmid": 104, "name": "nas", "node": "casa", "status": "running"},
+                         {"type": "qemu", "vmid": 201, "name": "vm", "node": "casa", "status": "stopped", "maxdisk": 8 * 2**30}]
+    def get(self, p):
+        assert p == "/cluster/resources", p
+        return self.macchine
+    def post(self, percorso, campi=None, ticket="", csrf=""):
+        self.inviati.append((percorso, campi, ticket, csrf))
+        if percorso != "/access/ticket":
+            return (200, "OK", "UPID:x") if ticket == "PVE:buono" and csrf == "c" else (401, "no", None)
+        if "tfa-challenge" in campi:
+            giusto = campi["password"] == "totp:123456" and campi["tfa-challenge"] == "PVE:!tfa!x"
+        else:
+            giusto = campi["password"] == "rootpw"
+            if giusto and self.tfa: return 200, "OK", {"ticket": "PVE:!tfa!x", "NeedTFA": 1}
+        return (200, "OK", {"ticket": "PVE:buono", "CSRFPreventionToken": "c"}) if giusto else (401, "authentication failure", None)
+conf = {"comandi": True, "bloccati": [104, "x"], "proprio": 103, "accesso": {"tentativi": 2, "blocco_minuti": 1}}
+def comanda(pve, *a, c=None, ip="10.0.0.1"):
+    with contextlib.redirect_stdout(io.StringIO()) as uscita:
+        r = (c or s.Comandi(pve, conf)).esegui(ip, *a)
+    assert "rootpw" not in uscita.getvalue() and "123456" not in uscita.getvalue()
+    return r
+pf = PveFinto()
+assert comanda(pf, 101, "shutdown", "rootpw")[0] == 200 and pf.inviati[-1][0] == "/nodes/casa/lxc/101/status/shutdown"
+assert comanda(pf, 201, "start", "rootpw")[0] == 200 and pf.inviati[-1][0] == "/nodes/casa/qemu/201/status/start"
+pf = PveFinto()
+for vmid in (102, 103, 104):
+    assert comanda(pf, vmid, "shutdown", "rootpw")[0] == 403
+assert comanda(pf, 101, "start", "rootpw")[0] == 409 and comanda(pf, 999, "start", "rootpw")[0] == 404
+assert comanda(pf, 101, "destroy", "rootpw")[0] == 400 and comanda(pf, "101", "reboot", "rootpw")[0] == 400 and comanda(pf, 101, "reboot", "")[0] == 400
+assert pf.inviati == []                                             # la password non è partita
+assert comanda(pf, 101, "reboot", "rootpw", c=s.Comandi(pf, {}))[0] == 403 and pf.inviati == []
+cm = s.Comandi(pf, conf)
+assert [comanda(pf, 101, "reboot", "no", c=cm)[0] for _ in range(3)] == [401, 401, 429]
+assert comanda(pf, 101, "reboot", "rootpw", c=cm)[0] == 429 and comanda(pf, 101, "reboot", "rootpw", c=cm, ip="10.0.0.2")[0] == 200
+pf = PveFinto(tfa=True)
+st, r = comanda(pf, 101, "reboot", "rootpw"); assert st == 401 and r["totp"] is True and len(pf.inviati) == 1
+assert comanda(pf, 101, "reboot", "rootpw", "000000")[0] == 401
+assert comanda(pf, 101, "reboot", "rootpw", "123456")[0] == 200 and pf.inviati[-1][0].endswith("/status/reboot")
+st, _, h = richiesta("GET /api/state"); assert "x-condominio-comandi" not in h
+def via_http(corpo, intestazioni=None, client=("127.0.0.1", 5), accesso=None, cfg=conf, riga="POST /api/comando"):
+    pf = PveFinto(); h = {"X-Richiesta": "koi"}; h.update(intestazioni or {})
+    testa = f"{riga} HTTP/1.0\r\nHost: condominio\r\n" + "".join(f"{k}: {v}\r\n" for k, v in h.items()) + f"Content-Length: {len(corpo)}\r\n\r\n"
+    k = Sock(testa.encode() + corpo)
+    with contextlib.redirect_stdout(io.StringIO()):
+        s.gestore(s.Memoria(s.Lettore(finto()[0])), {"condominio"}, accesso, s.Comandi(pf, cfg))(k, client, None)
+    risp = k.o.getvalue().decode("latin1")
+    return int(risp.split()[1]), risp.lower(), pf
+corpo = b'{"id":101,"azione":"shutdown","password":"rootpw"}'
+assert via_http(corpo)[0] == 200
+assert via_http(corpo, {"X-Richiesta": "altro"})[0] == 403
+for dove in ({"client": ("192.168.1.5", 5)}, {"intestazioni": {"X-Forwarded-For": "1.2.3.4"}}):
+    st, _, pf = via_http(corpo, **dove); assert st == 403 and pf.inviati == []
+assert via_http(corpo, client=("192.168.1.5", 5), cfg={**conf, "comandi_http": True})[0] == 200
+proxy = s.Accesso({"fidati_proxy": True})
+assert via_http(corpo, {"X-Forwarded-Proto": "https"}, ("10.0.0.9", 5), proxy)[0] == 200
+assert via_http(corpo, {"X-Forwarded-Proto": "http"}, ("127.0.0.1", 5), proxy)[0] == 403
+chiuso = s.Accesso({"password": s.hash_password("segreta", 10000), "token": [{"nome": "s", "hash": s.impronta_token("tk")}]})
+assert via_http(corpo, accesso=chiuso)[0] == 401 and via_http(corpo, {"Authorization": "Bearer tk"}, accesso=chiuso)[0] == 401
+assert via_http(corpo, {"Cookie": "koi_sessione=" + chiuso.login("x", "segreta")[1]}, accesso=chiuso)[0] == 200
+assert "x-condominio-comandi: attivi" in via_http(b"", riga="GET /api/state")[1]
+assert "x-condominio-comandi: serve-https" in via_http(b"", riga="GET /api/state", client=("192.168.1.5", 5))[1]
+# campi nuovi delle macchine
+def get_campi(p):
+    if p == "/access/permissions": return {"/": {"VM.Audit": 1}}
+    if p == "/cluster/resources": return [{"type": "node", "node": "casa", "status": "online"}] + PveFinto().macchine
+    if p == "/nodes/casa/status": return {"cpuinfo": {"cpus": 1}, "memory": {"used": 1, "total": 2}}
+    return {} if p.endswith("/config") else []
+g = {x["id"]: x for x in s.Lettore(get_campi, bloccati=[104], proprio=103).leggi(0)["guests"]}
+assert [g[i]["lock"] for i in (101, 102, 103, 104, 201)] == ["", "tag", "dashboard", "config", ""]
+assert (g[101]["disk"], g[101]["diskMax"], g[101]["up"], g[201]["disk"], g[201]["diskMax"]) == (1.0, 4.0, 60, 0, 8.0)
+# wizard dei comandi: senza Proxmox si scrivono i numeri a mano
+def chiedi_comandi(cfg, risposte):
+    it, vi = iter(risposte), builtins.input
+    try:
+        builtins.input = lambda prompt="": next(it)
+        with contextlib.redirect_stdout(io.StringIO()): return s.configura_comandi(cfg)
+    finally: builtins.input = vi
+c = chiedi_comandi({}, ["s", "abc", "105, 100"]); assert c["comandi"] is True and c["bloccati"] == [100, 105]
+assert chiedi_comandi(dict(c), ["", ""])["bloccati"] == [100, 105] and chiedi_comandi(dict(c), ["", "-"])["bloccati"] == []
+assert chiedi_comandi({}, [""])["comandi"] is False
 print("tutte le prove superate")

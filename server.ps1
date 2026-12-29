@@ -1,7 +1,8 @@
-﻿# Condominio Koi - backend in sola lettura
+﻿# Condominio Koi - backend per Windows
 # Copyright 2026 truetype74
 # SPDX-License-Identifier: Apache-2.0
-# Legge l'API di Proxmox e la passa alla pagina su http://localhost. Fa solo richieste GET.
+# Legge l'API di Proxmox e la passa alla pagina su http://localhost. Con il token fa solo richieste GET.
+# I comandi (-Comandi per abilitarli) si eseguono con la password di root scritta ogni volta.
 # Avvio normale: doppio clic su Avvia.cmd. Per cambiare indirizzo o token: Avvia.cmd -Riconfigura
 param(
   [switch]$Riconfigura,
@@ -14,7 +15,8 @@ param(
   [string]$TokenApi = '',
   [string]$RevocaToken = '',
   [switch]$Totp,
-  [switch]$TotpOff
+  [switch]$TotpOff,
+  [switch]$Comandi
 )
 $ErrorActionPreference = 'Stop'
 
@@ -51,7 +53,7 @@ public class PveClient {
       }
     }
   }
-  // Unico metodo verso Proxmox: GET. Il certificato si controlla prima che il token parta.
+  // Con il token solo GET. Il certificato si controlla prima che il token parta.
   public string Get(string path) {
     var r = (HttpWebRequest)WebRequest.Create(new Uri(root, "/api2/json" + path));
     r.Method = "GET"; r.Timeout = 6000; r.ReadWriteTimeout = 6000; r.AllowAutoRedirect = false; r.Proxy = null;
@@ -72,6 +74,30 @@ public class PveClient {
         throw new Exception("Proxmox ha risposto con errore " + n + ".");
       }
       if (e.Status == WebExceptionStatus.TrustFailure) throw new Exception("Il certificato di Proxmox è cambiato: token non inviato. Se lo hai rinnovato tu, riconfigura.");
+      throw new Exception("Proxmox non è raggiungibile.");
+    }
+  }
+
+  // POST per l'accesso di root e per i comandi: restituisce stato, motivo e corpo.
+  public string[] Post(string path, string form, string ticket, string csrf) {
+    var r = (HttpWebRequest)WebRequest.Create(new Uri(root, "/api2/json" + path));
+    r.Method = "POST"; r.Timeout = 20000; r.ReadWriteTimeout = 20000; r.AllowAutoRedirect = false; r.Proxy = null;
+    r.ContentType = "application/x-www-form-urlencoded"; r.ServicePoint.Expect100Continue = false;
+    if (!String.IsNullOrEmpty(ticket)) {
+      r.Headers["Cookie"] = "PVEAuthCookie=" + Uri.EscapeDataString(ticket);
+      r.Headers["CSRFPreventionToken"] = csrf;
+    }
+    r.ServerCertificateValidationCallback = (s, c, ch, e) => pin.Length > 0 ? Clean(Hash(c)) == pin : e == SslPolicyErrors.None;
+    try {
+      var b = Encoding.UTF8.GetBytes(form ?? ""); r.ContentLength = b.Length;
+      using (var u = r.GetRequestStream()) u.Write(b, 0, b.Length);
+      using (var a = (HttpWebResponse)r.GetResponse())
+      using (var d = new StreamReader(a.GetResponseStream(), Encoding.UTF8))
+        return new[] { ((int)a.StatusCode).ToString(), a.StatusDescription, d.ReadToEnd() };
+    } catch (WebException e) {
+      var h = e.Response as HttpWebResponse;
+      if (h != null) { var esito = new[] { ((int)h.StatusCode).ToString(), h.StatusDescription, "" }; h.Close(); return esito; }
+      if (e.Status == WebExceptionStatus.TrustFailure) throw new Exception("Il certificato di Proxmox è cambiato: non invio credenziali.");
       throw new Exception("Proxmox non è raggiungibile.");
     }
   }
@@ -228,7 +254,7 @@ function Read-Configurazione {
       # Cifrato da Windows: lo può aprire solo questo utente su questo PC
       token = (ConvertTo-SecureString "$id=$seg" -AsPlainText -Force | ConvertFrom-SecureString) }
     if ($vecchio) {
-      foreach ($k in 'ascolto', 'nomi', 'fidati_proxy', 'accesso', 'porta', 'nodo') {
+      foreach ($k in 'ascolto', 'nomi', 'fidati_proxy', 'accesso', 'porta', 'nodo', 'comandi', 'comandi_http', 'bloccati') {
         if ($vecchio.PSObject.Properties[$k] -and $null -ne $vecchio.$k) { $c[$k] = $vecchio.$k }
       }
     }
@@ -242,6 +268,34 @@ if ($Configura) {
   Read-Configurazione
   if (-not (Test-Path -LiteralPath $Config)) { 'Configurazione annullata.'; exit 1 }
   'Configurazione salvata.'
+  exit 0
+}
+
+if ($Comandi) {
+  if (-not (Test-Path -LiteralPath $Config)) { 'Configurazione non trovata: avvia prima la dashboard.'; exit 1 }
+  $cfg = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
+  'Levette di accensione, spegnimento e riavvio nella finestra di ogni macchina.'
+  'Ogni azione chiede la password di root di Proxmox; funzionano solo via HTTPS o da questo computer.'
+  $attivi = (Read-Host 'Le abilito? [s/N]') -match '^(s|si|y|yes)$'
+  $cfg | Add-Member -NotePropertyName comandi -NotePropertyValue ([bool]$attivi) -Force
+  if ($attivi) {
+    try {
+      $chiaro = (New-Object Net.NetworkCredential '', (ConvertTo-SecureString $cfg.token)).Password
+      $pve = New-Object PveClient $cfg.url, $chiaro, $cfg.impronta
+      (($pve.Get('/cluster/resources') | ConvertFrom-Json).data) | Where-Object { $_.type -in 'lxc', 'qemu' -and $_.template -ne 1 } | Sort-Object vmid | ForEach-Object { '{0,6}  {1}' -f $_.vmid, $_.name }
+    } catch { "Non riesco a leggere l'elenco delle macchine." }
+    'Si possono bloccare anche da Proxmox, con il tag koi-bloccato.'
+    $attuali = @(); if ($cfg.PSObject.Properties['bloccati']) { $attuali = @($cfg.bloccati) }
+    do {
+      $r = (Read-Host "Numeri da bloccare, separati da virgola (- per nessuno) [$($attuali -join ', ')]").Trim()
+    } until ($r -match '^[0-9,; ]*$' -or $r -eq '-')
+    if ($r) {
+      $nuovi = @([regex]::Matches($r, '\d+') | ForEach-Object { [int]$_.Value } | Sort-Object -Unique)
+      $cfg | Add-Member -NotePropertyName bloccati -NotePropertyValue $nuovi -Force
+    }
+  }
+  $cfg | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Config -Encoding UTF8
+  'Salvato. Riavvia la dashboard per applicare.'
   exit 0
 }
 
@@ -306,7 +360,7 @@ $chiaro = $null
 $script:permessiOk = $false
 $script:ultimo = $null; $script:ultimoT = [datetime]::MinValue
 $rete = @{}; $medie = @{}; $avvio = @{}; $accesi = @{}; $fermati = @{}
-$script:nodoLocale = ''; $script:registro = @(); $script:registroT = [datetime]::MinValue
+$script:nodoLocale = ''; $registri = @{}; $script:nomiNodi = @(); $script:scelta = @{}
 
 function Get-Pve([string]$percorso) { ($pve.Get($percorso) | ConvertFrom-Json).data }
 
@@ -321,9 +375,11 @@ function Test-Permessi {
 }
 
 function Get-Velocita([string]$k, [double]$giu, [double]$su, [datetime]$ora) {
+  # Dopo oltre un minuto senza letture (per esempio guardando un altro nodo) si riparte
   # Proxmox aggiorna i contatori circa ogni 10 secondi: si calcola solo quando cambiano
   $v = $rete[$k]
-  if (-not $v -or $giu -lt $v.giu -or $su -lt $v.su) { $rete[$k] = @{ giu = $giu; su = $su; t = $ora; dl = 0.0; ul = 0.0 }; return $rete[$k] }
+  if (-not $v -or $giu -lt $v.giu -or $su -lt $v.su -or ($ora - $v.visto).TotalSeconds -gt 60) { $rete[$k] = @{ giu = $giu; su = $su; t = $ora; visto = $ora; dl = 0.0; ul = 0.0 }; return $rete[$k] }
+  $v.visto = $ora
   $s = ($ora - $v.t).TotalSeconds
   if ($giu -ne $v.giu -or $su -ne $v.su) {
     if ($s -ge 1) { $v.dl = ($giu - $v.giu) * 8 / 1e6 / $s; $v.ul = ($su - $v.su) * 8 / 1e6 / $s; $v.giu = $giu; $v.su = $su; $v.t = $ora }
@@ -343,12 +399,13 @@ function Get-Nodo($nodi) {
 
 function Get-MotivoArresto([string]$k, [string]$nodo, [datetime]$ora) {
   # voluto, caduta, attesa (riavvio o backup in corso) o ignoto (registro non leggibile)
-  if (($ora - $script:registroT).TotalSeconds -gt 20) {
-    try { $script:registro = @(Get-Pve "/nodes/$nodo/tasks?source=all&limit=500" | Sort-Object starttime -Descending) } catch { $script:registro = $null }
-    $script:registroT = $ora
+  $r = $registri[$nodo]
+  if (-not $r -or ($ora - $r.t).TotalSeconds -gt 20) {
+    try { $r = @{ voci = @(Get-Pve "/nodes/$nodo/tasks?source=all&limit=500" | Sort-Object starttime -Descending); t = $ora } } catch { $r = @{ voci = $null; t = $ora } }
+    $registri[$nodo] = $r
   }
-  if ($null -eq $script:registro) { return 'ignoto' }
-  foreach ($t in $script:registro) {
+  if ($null -eq $r.voci) { return 'ignoto' }
+  foreach ($t in $r.voci) {
     if ($t.type -eq 'vzdump' -and -not $t.endtime) { return 'attesa' }
     if ([string]$t.id -ne $k) { continue }
     if ($t.type -in 'vzstop', 'vzshutdown', 'vzsuspend', 'qmstop', 'qmshutdown', 'qmsuspend') {
@@ -367,33 +424,56 @@ function Test-Caduta([string]$k, [string]$nodo, [datetime]$ora) {
   $fermati[$k] -in 'caduta', 'ignoto' # nel dubbio avvisa
 }
 
-function Read-Proxmox {
+function Get-StatoOspite($o, [string]$k, [string]$nodo, $pausa, [datetime]$ora) {
+  # on, paused, off (spento), down (era acceso e si è fermato da solo), unk
+  if ($o.status -eq 'running') { $accesi[$k] = $true; $fermati.Remove($k); if ($pausa[$k]) { return 'paused' } else { return 'on' } }
+  if ($o.status -ne 'stopped') { return 'unk' }
+  if ($accesi[$k]) { $accesi.Remove($k); $fermati[$k] = 'attesa'; $registri.Remove($nodo) }
+  if ($fermati[$k] -and (Test-Caduta $k $nodo $ora)) { return 'down' }
+  'off'
+}
+
+function Read-Proxmox([string]$richiesto) {
   if (-not $script:permessiOk) { Test-Permessi }
   $ora = Get-Date
   $tutto = @(Get-Pve '/cluster/resources')
   $nodi = @($tutto | Where-Object { $_.type -eq 'node' })
-  $nodo = Get-Nodo $nodi
+  # nodo scritto in configurazione: si vede solo quello
+  $script:nomiNodi = @(); if (-not $cfg.nodo) { $script:nomiNodi = @($nodi | ForEach-Object { [string]$_.node } | Sort-Object) }
+  $nodo = if ($richiesto -and $script:nomiNodi -ccontains $richiesto) { $richiesto } else { Get-Nodo $nodi }
   if (-not $nodo) { throw 'Il token non vede nessun nodo acceso.' }
-  $st = Get-Pve "/nodes/$nodo/status"
-  $ospiti = @($tutto | Where-Object { $_.type -in 'lxc', 'qemu' -and $_.node -eq $nodo -and $_.template -ne 1 } | Sort-Object vmid)
+  $tutti = @($tutto | Where-Object { $_.type -in 'lxc', 'qemu' -and $_.template -ne 1 } | Sort-Object vmid)
+  $ospiti = @($tutti | Where-Object { $_.node -eq $nodo })
+  # le cadute si seguono anche sui nodi che nessuno sta guardando
+  $cadute = @{}
+  foreach ($o in $tutti) {
+    if ($o.node -ne $nodo -and $script:nomiNodi -ccontains $o.node) {
+      if ((Get-StatoOspite $o ([string]$o.vmid) $o.node @{} $ora) -eq 'down') { $cadute[$o.node] = 1 + $cadute[$o.node] }
+    }
+  }
+  $script:scelta = [ordered]@{ node = [string]$nodo }
+  if ($script:nomiNodi.Count -gt 1) {
+    $script:scelta.nodes = @($nodi | Sort-Object node | ForEach-Object { [ordered]@{ name = [string]$_.node; online = ($_.status -eq 'online'); down = [int]$cadute[$_.node] } })
+  }
+  try { $st = Get-Pve "/nodes/$nodo/status" } catch {
+    if (@($nodi | Where-Object { $_.node -eq $nodo -and $_.status -ne 'online' }).Count) { throw "Il nodo $nodo è spento o non raggiungibile." }
+    throw
+  }
   $pausa = @{}
   if (@($ospiti | Where-Object { $_.type -eq 'qemu' -and $_.status -eq 'running' }).Count) {
     try { foreach ($q in @(Get-Pve "/nodes/$nodo/qemu?full=1")) { if ($q.qmpstatus -in 'paused', 'suspended') { $pausa[[string]$q.vmid] = $true } } } catch {}
   }
   $elenco = foreach ($o in $ospiti) {
     $k = [string]$o.vmid
-    $stato = 'unk'; $auto = $false
-    if ($o.status -eq 'running') { $stato = 'on'; $accesi[$k] = $true; $fermati.Remove($k); if ($pausa[$k]) { $stato = 'paused' } }
-    elseif ($o.status -eq 'stopped') {
-      $stato = 'off'; $a = $avvio[$k]
+    $auto = $false
+    $stato = Get-StatoOspite $o $k $nodo $pausa $ora
+    if ($stato -in 'off', 'down') {
+      $a = $avvio[$k]
       if (-not $a -or ($ora - $a.t).TotalSeconds -gt 300) {
         # Della configurazione si tiene solo "avvio automatico"
         try { $a = @{ si = ((Get-Pve "/nodes/$nodo/$($o.type)/$k/config").onboot -eq 1); t = $ora }; $avvio[$k] = $a } catch {}
       }
       $auto = [bool]($a -and $a.si)
-      # "down" solo se era acceso e si è fermato senza un comando di Proxmox
-      if ($accesi[$k]) { $accesi.Remove($k); $fermati[$k] = 'attesa'; $script:registroT = [datetime]::MinValue }
-      if ($fermati[$k] -and (Test-Caduta $k $nodo $ora)) { $stato = 'down' }
     }
     $cpu = 0.0; $ram = 0.0; $dl = 0.0; $ul = 0.0
     if ($stato -in 'on', 'paused') {
@@ -404,24 +484,108 @@ function Read-Proxmox {
       $v = Get-Velocita $k $o.netin $o.netout $ora; $dl = $v.dl; $ul = $v.ul
     } else { $medie.Remove($k); $rete.Remove($k) }
     $tipo = 'LXC'; if ($o.type -eq 'qemu') { $tipo = 'VM' }
+    $disco = 0.0; if ($o.type -eq 'lxc') { $disco = [math]::Round($o.disk / 1GB, 2) } # per le VM Proxmox non conosce lo spazio occupato
     [ordered]@{ id = [int]$o.vmid; name = [string]$o.name; type = $tipo; state = $stato; auto = $auto; cores = [double]$o.maxcpu; gb = [math]::Round($o.maxmem / 1GB, 2)
-      cpu = [math]::Round($cpu, 1); ram = [math]::Round($ram, 1); dl = [math]::Round($dl, 3); ul = [math]::Round($ul, 3) }
+      cpu = [math]::Round($cpu, 1); ram = [math]::Round($ram, 1); dl = [math]::Round($dl, 3); ul = [math]::Round($ul, 3)
+      disk = $disco; diskMax = [math]::Round($o.maxdisk / 1GB, 2); up = [int64]$o.uptime; lock = (Get-Blocco $o) }
   }
   $dischi = @($tutto | Where-Object { $_.type -eq 'storage' -and $_.node -eq $nodo -and $_.maxdisk -gt 0 } | Sort-Object { $_.disk / $_.maxdisk } -Descending)
   $disco = 0; $nomeDisco = ''
   if ($dischi.Count) { $disco = [math]::Round(100 * $dischi[0].disk / $dischi[0].maxdisk, 1); $nomeDisco = [string]$dischi[0].storage }
-  [ordered]@{ ok = $true; time = $ora.ToString('HH:mm:ss')
+  if ($script:scelta.nodes) {
+    foreach ($n in $script:scelta.nodes) { if ($n.name -ceq $nodo) { $n.down = @($elenco | Where-Object { $_.state -eq 'down' }).Count } }
+  }
+  $uscita = [ordered]@{ ok = $true; time = $ora.ToString('HH:mm:ss')
     host = [ordered]@{ node = [string]$nodo; nodes = $nodi.Count; uptime = [int64]$st.uptime; cores = [int]$st.cpuinfo.cpus; cpu = [math]::Round(100 * $st.cpu, 1)
       ram = [math]::Round(100 * $st.memory.used / $st.memory.total, 1); disk = $disco; diskName = $nomeDisco }
     guests = @($elenco) }
+  foreach ($c in $script:scelta.Keys) { $uscita[$c] = $script:scelta[$c] }
+  $uscita
 }
 
-function Get-Stato {
-  if (((Get-Date) - $script:ultimoT).TotalSeconds -ge 4) {
-    try { $d = Read-Proxmox } catch { $d = @{ ok = $false; error = $_.Exception.GetBaseException().Message } }
-    $script:ultimo = $d | ConvertTo-Json -Depth 5 -Compress; $script:ultimoT = Get-Date
+function Get-Blocco($o) {
+  # Perché le levette sono bloccate: tag, dashboard, config; stringa vuota se libere
+  if (([string]$o.tags).ToLowerInvariant() -split '[;, ]+' -contains 'koi-bloccato') { return 'tag' }
+  if ($cfg.proprio -and [int]$o.vmid -eq [int]$cfg.proprio) { return 'dashboard' }
+  if (@($cfg.bloccati | Where-Object { [string]$_ -match '^\d+$' } | ForEach-Object { [int]$_ }) -contains [int]$o.vmid) { return 'config' }
+  ''
+}
+
+function Send-Pve([string]$percorso, $campi, [string]$ticket = '', [string]$csrf = '') {
+  $form = ''
+  if ($campi) { $form = @($campi.Keys | ForEach-Object { [Uri]::EscapeDataString($_) + '=' + [Uri]::EscapeDataString([string]$campi[$_]) }) -join '&' }
+  $r = $pve.Post($percorso, $form, $ticket, $csrf)
+  $dati = $null; if ($r[2]) { try { $dati = ($r[2] | ConvertFrom-Json).data } catch {} }
+  @{ stato = [int]$r[0]; motivo = [string]$r[1]; dati = $dati }
+}
+
+# Comandi: la password di root serve solo a ottenere un ticket, usato subito e mai salvato
+$script:comandiErrati = @{}
+function New-Esito([int]$stato, [string]$errore, [bool]$totp = $false) {
+  $r = [ordered]@{ ok = ($stato -eq 200) }
+  if ($errore) { $r.errore = $errore }
+  if ($totp) { $r.totp = $true }
+  @{ stato = $stato; risposta = $r }
+}
+
+function Add-ComandoFallito([string]$ip) {
+  $v = $script:comandiErrati[$ip]
+  if (-not $v) { $v = @{ n = 0; fine = 0.0 } }
+  $v.n = [int]$v.n + 1
+  if ($v.n -ge $script:tentativiMax) { $v.n = 0; $v.fine = (Get-OraMonotona) + $script:bloccoSec }
+  $script:comandiErrati[$ip] = $v
+}
+
+function Invoke-Azione([string]$ip, [int64]$vmid, [string]$azione, [string]$password, [string]$codice) {
+  # la macchina si cerca con il token: nodo, tipo e blocchi non li decide il browser
+  $o = @(Get-Pve '/cluster/resources' | Where-Object { $_.type -in 'lxc', 'qemu' -and $_.vmid -eq $vmid -and $_.template -ne 1 })[0]
+  if (-not $o -or ($cfg.nodo -and $o.node -ne $cfg.nodo)) { return New-Esito 404 'Macchina non trovata.' }
+  if (Get-Blocco $o) { return New-Esito 403 'Questa macchina ha le levette bloccate.' }
+  $serve = 'running'; if ($azione -eq 'start') { $serve = 'stopped' }
+  if ($o.status -ne $serve) { return New-Esito 409 'La macchina non è nello stato giusto per questo comando.' }
+  $r = Send-Pve '/access/ticket' @{ username = 'root@pam'; password = $password }
+  if ($r.stato -eq 200 -and $r.dati.NeedTFA) {
+    if ($codice -notmatch '^[0-9]{6}$') { return New-Esito 401 'Root usa la verifica in due passaggi: scrivi il codice a 6 cifre.' $true }
+    $r = Send-Pve '/access/ticket' @{ username = 'root@pam'; password = "totp:$codice"; 'tfa-challenge' = [string]$r.dati.ticket }
   }
-  $script:ultimo
+  if ($r.stato -eq 401) { Add-ComandoFallito $ip; return New-Esito 401 'Password di root o codice non validi.' }
+  if ($r.stato -ne 200 -or -not $r.dati.ticket -or $r.dati.NeedTFA) { return New-Esito 502 "Proxmox non ha concesso l'accesso (errore $($r.stato))." }
+  $script:comandiErrati.Remove($ip)
+  $c = Send-Pve "/nodes/$($o.node)/$($o.type)/$vmid/status/$azione" $null ([string]$r.dati.ticket) ([string]$r.dati.CSRFPreventionToken)
+  if ($c.stato -ne 200) { return New-Esito 502 "Proxmox ha rifiutato il comando: $($c.motivo)" }
+  New-Esito 200 ''
+}
+
+function Invoke-Comando([string]$ip, $vmid, [string]$azione, [string]$password, [string]$codice) {
+  if ($cfg.comandi -ne $true) { return New-Esito 403 'I comandi sono disattivati in configurazione.' }
+  if ($azione -cnotin 'start', 'shutdown', 'reboot' -or -not ($vmid -is [int] -or $vmid -is [long]) -or -not $password) { return New-Esito 400 'Richiesta non valida.' }
+  $v = $script:comandiErrati[$ip]
+  if ($v -and [double]$v.fine -gt (Get-OraMonotona)) { return New-Esito 429 'Troppi tentativi. Riprova più tardi.' }
+  try { $e = Invoke-Azione $ip $vmid $azione $password $codice.Trim() } catch { $e = New-Esito 502 $_.Exception.GetBaseException().Message }
+  $come = 'inviato'; if (-not $e.risposta.ok) { $come = $e.risposta.errore }
+  [Console]::WriteLine("comando: $azione di $vmid da ${ip}: $come")
+  $e
+}
+
+$letture = @{}
+function Read-Cache([string]$nodo) {
+  $l = $letture[$nodo]
+  if (-not $l -or ((Get-Date) - $l.t).TotalSeconds -ge 4) {
+    $script:scelta = @{}
+    try { $d = Read-Proxmox $nodo } catch {
+      $d = [ordered]@{ ok = $false; error = $_.Exception.GetBaseException().Message }
+      foreach ($c in $script:scelta.Keys) { $d[$c] = $script:scelta[$c] }
+    }
+    $l = @{ t = Get-Date; dati = ($d | ConvertTo-Json -Depth 5 -Compress) }; $letture[$nodo] = $l
+  }
+  $l.dati
+}
+
+function Get-Stato([string]$nodo) {
+  # Una lettura ogni 4 secondi per nodo; un nome inventato non crea nuove letture
+  if ($nodo -and -not $script:nomiNodi.Count) { $null = Read-Cache '' }
+  if ($script:nomiNodi -cnotcontains $nodo) { $nodo = '' }
+  Read-Cache $nodo
 }
 
 # Accesso: stessa logica e stesso formato di configurazione di server.py
@@ -534,6 +698,17 @@ function Test-HostAmmesso($richiesta) {
   return ($h.EndsWith('.local') -or $h.EndsWith('.lan') -or $h.EndsWith('.home.arpa') -or $h.EndsWith('.internal'))
 }
 
+function Test-Https($richiesta) {
+  $script:fidatiProxy -and ([string]$richiesta.Headers['X-Forwarded-Proto']).ToLowerInvariant() -eq 'https'
+}
+
+function Test-CanaleSicuro($richiesta) {
+  # La password di root viaggia solo su HTTPS o dal computer stesso
+  if ((Test-Https $richiesta) -or $cfg.comandi_http -eq $true) { return $true }
+  foreach ($h in 'X-Forwarded-For', 'X-Forwarded-Proto', 'Forwarded') { if ($richiesta.Headers[$h]) { return $false } }
+  [Net.IPAddress]::IsLoopback($richiesta.RemoteEndPoint.Address)
+}
+
 function Send-Risposta($x, [int]$codice, [string]$tipo, [string]$corpo, [string]$cookie = '') {
   $b = [Text.Encoding]::UTF8.GetBytes([string]$corpo)
   $x.Response.StatusCode = $codice
@@ -591,8 +766,13 @@ try {
         if ($percorso -eq '/') {
           Send-Risposta $x 200 'text/html; charset=utf-8' ([IO.File]::ReadAllText($pagina).Replace('<body>', '<body data-live>'))
         } elseif ($percorso -eq '/api/state') {
+          $nodoChiesto = [string]$x.Request.QueryString['nodo']
+          if ($cfg.comandi -eq $true) {
+            $come = 'serve-https'; if (Test-CanaleSicuro $x.Request) { $come = 'attivi' }
+            $x.Response.Headers['X-Condominio-Comandi'] = $come
+          }
           if (-not $script:authAttiva) {
-            Send-Risposta $x 200 'application/json; charset=utf-8' (Get-Stato)
+            Send-Risposta $x 200 'application/json; charset=utf-8' (Get-Stato $nodoChiesto)
           } else {
             $x.Response.Headers['X-Condominio-Accesso'] = '1'
             $token = Get-CookieSessione $x.Request
@@ -601,14 +781,15 @@ try {
             if ($token -and (Test-Sessione $token)) { $valido = $true }
             elseif ($autor -match '(?i)^bearer\s+(.+)$') { if (Test-TokenApi $Matches[1].Trim()) { $valido = $true } }
             if ($valido) {
-              Send-Risposta $x 200 'application/json; charset=utf-8' (Get-Stato)
+              Send-Risposta $x 200 'application/json; charset=utf-8' (Get-Stato $nodoChiesto)
             } else {
               Send-Json $x 401 @{ ok = $false; accesso = $true; totp = [bool]$script:totpSegreto }
             }
           }
         } else { Send-Risposta $x 404 'text/plain; charset=utf-8' '' }
       } elseif ($metodo -eq 'POST') {
-        if (-not $script:authAttiva) {
+        $noto = $percorso -ceq '/api/comando' -or ($script:authAttiva -and $percorso -cin '/api/login', '/api/logout')
+        if (-not $noto) {
           Send-Risposta $x 404 'text/plain; charset=utf-8' ''
         } elseif ([string]$x.Request.Headers['X-Richiesta'] -ne 'koi') {
           Send-Json $x 403 @{ ok = $false; errore = 'Richiesta non valida.' }
@@ -616,32 +797,38 @@ try {
           $preso = Get-CookieSessione $x.Request
           if ($preso) { $script:sessioni.Remove($preso) }
           Send-Json $x 200 @{ ok = $true } (Nuovo-Cookie '' 0 $x.Request)
-        } elseif ($percorso -eq '/api/login') {
-          if ($x.Request.ContentLength64 -lt 0 -or $x.Request.ContentLength64 -gt 4096) {
-            Send-Json $x 413 @{ ok = $false; errore = 'Richiesta troppo grande.' }
+        } elseif ($percorso -eq '/api/comando' -and $script:authAttiva -and -not (Test-Sessione (Get-CookieSessione $x.Request))) {
+          # il token API dà solo lettura: per comandare serve la sessione della pagina
+          Send-Json $x 401 @{ ok = $false; accesso = $true; errore = 'Accedi di nuovo alla dashboard.' }
+        } elseif ($percorso -eq '/api/comando' -and -not (Test-CanaleSicuro $x.Request)) {
+          Send-Json $x 403 @{ ok = $false; errore = 'La password di root viaggia solo su HTTPS o dal computer stesso.' }
+        } elseif ($x.Request.ContentLength64 -lt 0 -or $x.Request.ContentLength64 -gt 4096) {
+          Send-Json $x 413 @{ ok = $false; errore = 'Richiesta troppo grande.' }
+        } else {
+          $dati = $null
+          try {
+            $lettore = New-Object IO.StreamReader($x.Request.InputStream, [Text.Encoding]::UTF8)
+            $testo = $lettore.ReadToEnd(); $lettore.Close()
+            $dati = $testo | ConvertFrom-Json
+          } catch { $dati = $null }
+          if ($null -eq $dati) {
+            Send-Json $x 400 @{ ok = $false; errore = 'Richiesta non valida.' }
+          } elseif ($percorso -eq '/api/comando') {
+            $e = Invoke-Comando (Get-IpClient $x.Request) $dati.id ([string]$dati.azione) ([string]$dati.password) ([string]$dati.codice)
+            if ($e.risposta.ok) { $letture.Clear() }
+            Send-Json $x $e.stato $e.risposta
           } else {
-            $dati = $null
-            try {
-              $lettore = New-Object IO.StreamReader($x.Request.InputStream, [Text.Encoding]::UTF8)
-              $testo = $lettore.ReadToEnd(); $lettore.Close()
-              $dati = $testo | ConvertFrom-Json
-            } catch { $dati = $null }
-            if ($null -eq $dati) {
-              Send-Json $x 400 @{ ok = $false; errore = 'Richiesta non valida.' }
+            $r = Test-Credenziali (Get-IpClient $x.Request) ([string]$dati.password) ([string]$dati.codice)
+            if ($r.esito -eq 'ok') {
+              Send-Json $x 200 @{ ok = $true } (Nuovo-Cookie $r.token ([int]$script:sessioneSec) $x.Request)
+            } elseif ($r.esito -eq 'bloccato') {
+              $x.Response.Headers['Retry-After'] = [string]([int]$script:bloccoSec)
+              Send-Json $x 429 @{ ok = $false; bloccato = $true; errore = 'Troppi tentativi. Riprova più tardi.' }
             } else {
-              $ip = Get-IpClient $x.Request
-              $r = Test-Credenziali $ip ([string]$dati.password) ([string]$dati.codice)
-              if ($r.esito -eq 'ok') {
-                Send-Json $x 200 @{ ok = $true } (Nuovo-Cookie $r.token ([int]$script:sessioneSec) $x.Request)
-              } elseif ($r.esito -eq 'bloccato') {
-                $x.Response.Headers['Retry-After'] = [string]([int]$script:bloccoSec)
-                Send-Json $x 429 @{ ok = $false; bloccato = $true; errore = 'Troppi tentativi. Riprova più tardi.' }
-              } else {
-                Send-Json $x 401 @{ ok = $false; errore = 'Password o codice non validi.'; totp = [bool]$script:totpSegreto }
-              }
+              Send-Json $x 401 @{ ok = $false; errore = 'Password o codice non validi.'; totp = [bool]$script:totpSegreto }
             }
           }
-        } else { Send-Risposta $x 404 'text/plain; charset=utf-8' '' }
+        }
       } else {
         Send-Risposta $x 405 'text/plain; charset=utf-8' ''
       }

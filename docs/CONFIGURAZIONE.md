@@ -9,12 +9,16 @@ Le stesse chiavi valgono per `server.py` (Linux desktop, LXC) e `server.ps1` (Wi
 | `url` | sì | indirizzo di Proxmox, solo `https`, es. `https://192.168.1.10:8006` |
 | `impronta` | sì | SHA-256 del certificato di Proxmox |
 | `token` | sì | token API Proxmox con ruolo `PVEAuditor`. **Su Windows è cifrato con DPAPI**, su Linux è in chiaro (file con permessi `600`) |
-| `nodo` | no | nodo da mostrare; se manca si usa quello che risponde |
+| `nodo` | no | se indicato si vede solo quel nodo; se manca, in un cluster si sceglie nella pagina e si parte da quello che risponde |
 | `porta` | no | porta HTTP, default `8787` (`server.py`; su Windows usare `-Porta`) |
 | `ascolto` | no | `locale` = solo `127.0.0.1`/`localhost`; `rete` = tutte le interfacce; oppure un IP esplicito. Default: `rete` in `server.py` (compatibilità con gli LXC esistenti), `locale` in `server.ps1` |
 | `nomi` | no | altri nomi host accettati oltre a IP, `localhost`, `*.local`, `*.lan`, `*.home.arpa`, `*.internal` |
 | `fidati_proxy` | no | `true` solo se davanti c'è un proxy fidato (Caddy sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve): abilita `X-Forwarded-For` per il limite tentativi e `X-Forwarded-Proto: https` per il cookie `Secure` |
 | `accesso` | no | sezione di autenticazione, descritta sotto |
+| `comandi` | no | `true` abilita le levette di accensione, spegnimento e riavvio (password di `root@pam` a ogni azione). Default: disattivate |
+| `bloccati` | no | numeri delle macchine con le levette bloccate, es. `[100, 105]`. Bloccate anche quelle con il tag Proxmox `koi-bloccato` |
+| `proprio` | no | numero dell'LXC della dashboard, sempre bloccato; lo scrivono `installa.sh` e `aggiorna.sh` |
+| `comandi_http` | no | `true` accetta i comandi anche in HTTP da altri computer: **la password di root viaggia in chiaro**. Si scrive solo a mano |
 
 Senza `accesso` (o con `password` vuota e nessun token API) la dashboard funziona come prima, senza login.
 
@@ -52,11 +56,13 @@ Per modifiche singole, su Linux/LXC (`server.py`), con configurazione predefinit
 
 ```bash
 python3 server.py --password              # imposta/cambia password
+python3 server.py --comandi               # abilita le levette e sceglie le macchine bloccate
 python3 server.py --totp                  # attiva TOTP e stampa segreto + URI
 python3 server.py --totp-nuovo            # rigenera il segreto
 python3 server.py --totp-off              # disattiva TOTP
 python3 server.py --token-api nome        # crea un token API (mostrato una volta)
 python3 server.py --revoca-token nome     # revoca il token
+python3 server.py --caddyfile             # stampa il Caddyfile per i nomi configurati
 python3 server.py --password /etc/condominio/config.json
 python3 server.py --token-api casa /etc/condominio/config.json
 ```
@@ -72,6 +78,7 @@ Su Windows (da PowerShell o tramite `Avvia.cmd ...`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File server.ps1 -ImpostaPassword
+powershell -NoProfile -ExecutionPolicy Bypass -File server.ps1 -Comandi
 powershell -NoProfile -ExecutionPolicy Bypass -File server.ps1 -DisattivaPassword
 powershell -NoProfile -ExecutionPolicy Bypass -File server.ps1 -Totp
 powershell -NoProfile -ExecutionPolicy Bypass -File server.ps1 -TotpOff

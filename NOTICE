@@ -4,3 +4,7 @@ Copyright 2026 truetype74
 Progetto originale: https://github.com/truetype74/condominio-koi
 
 Progetto indipendente: non è un prodotto Proxmox e non è affiliato a Proxmox Server Solutions GmbH, né approvato o sponsorizzato da essa. Proxmox® è un marchio registrato di Proxmox Server Solutions GmbH, citato solo per indicare la compatibilità.
+
+La pagina index.html include i caratteri (sottoinsieme latino), distribuiti con SIL Open Font License 1.1, testo in docs/OFL.txt:
+- Atkinson Hyperlegible: Copyright 2020 Braille Institute of America, Inc.
+- Pixelify Sans: Copyright 2021 The Pixelify Sans Project Authors (https://github.com/eifetx/Pixelify-Sans)

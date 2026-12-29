@@ -8,12 +8,14 @@
 #      bash aggiorna.sh --zerotier 10.147.20.247 --dominio condominio.example.com
 #      bash aggiorna.sh --tailscale 100.64.0.10 --dominio condominio.example.com
 #      bash aggiorna.sh --caddy --dominio condominio.example.com
+# Levette di accensione/spegnimento e macchine bloccate: bash aggiorna.sh --comandi
 set -euo pipefail
 cd "$(dirname "$0")"
 
 fermati() { echo "ERRORE: $*" >&2; exit 1; }
 
 MODO=""
+COMANDI=""
 IP_VPN=""
 DOMINIO=""
 while [ "$#" -gt 0 ]; do
@@ -28,8 +30,10 @@ while [ "$#" -gt 0 ]; do
     --caddy)
       [ -z "$MODO" ] || fermati "indica una sola modalità (--zerotier, --tailscale o --caddy)."
       MODO="caddy"; shift ;;
+    --comandi)
+      COMANDI=1; shift ;;
     -h|--help)
-      sed -n '2,10p' "$0"; exit 0 ;;
+      sed -n '2,11p' "$0"; exit 0 ;;
     *)
       fermati "opzione sconosciuta: $1 (usa --help)" ;;
   esac
@@ -62,6 +66,21 @@ pct status "$ID" | grep -q running || pct start "$ID"
 pct exec "$ID" -- test -f /opt/condominio/server.py || fermati "l'LXC $ID non sembra avere Condominio Koi in /opt/condominio."
 pct push "$ID" server.py /opt/condominio/server.py --perms 644
 pct push "$ID" index.html /opt/condominio/index.html --perms 644
+# l'LXC della dashboard non si spegne dalle sue levette: se ne scrive il numero in configurazione
+pct exec "$ID" -- python3 -c '
+import json, sys
+percorso = "/etc/condominio/config.json"
+with open(percorso, encoding="utf-8") as f:
+    cfg = json.load(f)
+if cfg.get("proprio") != int(sys.argv[1]):
+    cfg["proprio"] = int(sys.argv[1])
+    with open(percorso, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+' "$ID"
+if [ -n "$COMANDI" ]; then
+  pct exec "$ID" -- python3 /opt/condominio/server.py --comandi /etc/condominio/config.json
+fi
 
 if [ -n "$MODO" ]; then
   pct exec "$ID" -- python3 -c '
@@ -84,6 +103,7 @@ nomi = cfg.get("nomi") if isinstance(cfg.get("nomi"), list) else []
 if dominio not in nomi:
     nomi.append(dominio)
 cfg["nomi"] = nomi
+cfg["caddy"] = True
 with open(percorso, "w", encoding="utf-8") as f:
     json.dump(cfg, f, ensure_ascii=False, indent=2)
     f.write("\n")
@@ -100,9 +120,11 @@ if ! pct exec "$ID" -- systemctl is-active --quiet condominio; then
   exit 1
 fi
 if [ -n "$MODO" ]; then
+  pct exec "$ID" -- python3 /opt/condominio/server.py --caddyfile /etc/condominio/config.json >Caddyfile.condominio
+  echo "Caddyfile pronto: $PWD/Caddyfile.condominio (copialo sul server dove gira Caddy)."
   echo "Aggiornato. Configurazione di esposizione aggiornata in /etc/condominio/config.json."
 else
-  echo "Aggiornato. La configurazione in /etc/condominio/config.json non è stata toccata."
+  echo "Aggiornato. Le impostazioni di accesso in /etc/condominio/config.json non sono state toccate."
 fi
 
 STATO="$(pct exec "$ID" -- python3 -c '
