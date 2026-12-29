@@ -57,6 +57,8 @@ ssh -t root@SERVER_IP bash /root/condominio-koi/installa.sh
 
 The LXC installer shows a summary and asks for confirmation, then creates a small Debian LXC and a read-only Proxmox user. In both cases a wizard asks how to reach the dashboard (local only, LAN, Caddy on the same machine, Caddy on another server via ZeroTier or Tailscale, Tailscale Serve or a manual mode for experts) and sets password, TOTP and API tokens.
 
+> **Windows:** the current version of `server.ps1` and `installa-windows.ps1` has not been run on a Windows PC yet. Please report problems.
+
 On Windows use `installa-windows.ps1` directly from the PC, without Python and without LXC. The [guide](GUIDE.md) covers installation, updates and removal; [CONFIGURATION.md](docs/en/CONFIGURATION.md) the access options.
 
 > Without a password the page is visible to anyone on the network. Access from outside needs a password and HTTPS (for example with Caddy) or a private VPN (ZeroTier or Tailscale). Details in [SECURITY.md](docs/en/SECURITY.md).
