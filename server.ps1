@@ -20,6 +20,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# Lingua: KOI_LANG, poi `lingua` in configurazione, poi quella di Windows
+$script:lingua = [string]$env:KOI_LANG
+if ($script:lingua -cnotin 'it', 'en') {
+  try { $script:lingua = [string](Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json).lingua } catch { $script:lingua = '' }
+}
+if ($script:lingua -cnotin 'it', 'en') { $script:lingua = 'en'; if ((Get-UICulture).TwoLetterISOLanguageName -eq 'it') { $script:lingua = 'it' } }
+function L([string]$it, [string]$en) { if ($script:lingua -eq 'en') { $en } else { $it } }
+# Un messaggio per la pagina porta le due lingue: si sceglie quando si risponde
+function M([string]$it, [string]$en) { $it + [char]31 + $en }
+function Testo([string]$m, [string]$lingua = $script:lingua) { $p = $m.Split([char]31); if ($lingua -eq 'en' -and $p.Count -gt 1) { $p[1] } else { $p[0] } }
+
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -33,10 +44,12 @@ using System.Text;
 
 #pragma warning disable
 public class PveClient {
+  // italiano e inglese insieme: lo script sceglie (funzione Testo)
+  static string M(string it, string en) { return it + "\u001f" + en; }
   readonly Uri root; readonly string auth; readonly string pin;
   public PveClient(string url, string token, string fingerprint) {
     root = new Uri(url); auth = "PVEAPIToken=" + token; pin = Clean(fingerprint);
-    if (root.Scheme != "https" && !root.IsLoopback) throw new Exception("L'indirizzo di Proxmox deve essere https.");
+    if (root.Scheme != "https" && !root.IsLoopback) throw new Exception(M("L'indirizzo di Proxmox deve essere https.", "The Proxmox address must be https."));
     ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
   }
   static string Clean(string s) { return (s ?? "").Replace(":", "").Trim().ToUpperInvariant(); }
@@ -46,7 +59,7 @@ public class PveClient {
   // Impronta del certificato, letta senza inviare il token
   public static string Fingerprint(string host, int port) {
     using (var t = new TcpClient()) {
-      if (!t.ConnectAsync(host, port).Wait(6000)) throw new Exception("Nessuna risposta da " + host + ":" + port);
+      if (!t.ConnectAsync(host, port).Wait(6000)) throw new Exception(M("Nessuna risposta da " + host + ":" + port, "No answer from " + host + ":" + port));
       using (var s = new SslStream(t.GetStream(), false, (a, b, c, d) => true)) {
         s.AuthenticateAsClient(host, null, System.Security.Authentication.SslProtocols.Tls12, false);
         return Hash(s.RemoteCertificate);
@@ -62,19 +75,19 @@ public class PveClient {
     try {
       using (var a = (HttpWebResponse)r.GetResponse())
       using (var d = new StreamReader(a.GetResponseStream(), Encoding.UTF8)) {
-        if (a.StatusCode != HttpStatusCode.OK) throw new Exception("Risposta inattesa da Proxmox: " + (int)a.StatusCode);
+        if (a.StatusCode != HttpStatusCode.OK) throw new Exception(M("Risposta inattesa da Proxmox: " + (int)a.StatusCode, "Unexpected answer from Proxmox: " + (int)a.StatusCode));
         return d.ReadToEnd();
       }
     } catch (WebException e) {
       var h = e.Response as HttpWebResponse;
       if (h != null) {
         int n = (int)h.StatusCode; h.Close();
-        if (n == 401) throw new Exception("Proxmox ha rifiutato il token (401). Controlla ID e segreto.");
-        if (n == 403) throw new Exception("Al token manca un permesso di lettura (403).");
-        throw new Exception("Proxmox ha risposto con errore " + n + ".");
+        if (n == 401) throw new Exception(M("Proxmox ha rifiutato il token (401). Controlla ID e segreto.", "Proxmox rejected the token (401). Check its ID and secret."));
+        if (n == 403) throw new Exception(M("Al token manca un permesso di lettura (403).", "The token is missing a read permission (403)."));
+        throw new Exception(M("Proxmox ha risposto con errore " + n + ".", "Proxmox answered with error " + n + "."));
       }
-      if (e.Status == WebExceptionStatus.TrustFailure) throw new Exception("Il certificato di Proxmox è cambiato: token non inviato. Se lo hai rinnovato tu, riconfigura.");
-      throw new Exception("Proxmox non è raggiungibile.");
+      if (e.Status == WebExceptionStatus.TrustFailure) throw new Exception(M("Il certificato di Proxmox è cambiato: token non inviato. Se lo hai rinnovato tu, riconfigura.", "The Proxmox certificate has changed: token not sent. If you renewed it yourself, reconfigure."));
+      throw new Exception(M("Proxmox non è raggiungibile.", "Proxmox is unreachable."));
     }
   }
 
@@ -97,8 +110,8 @@ public class PveClient {
     } catch (WebException e) {
       var h = e.Response as HttpWebResponse;
       if (h != null) { var esito = new[] { ((int)h.StatusCode).ToString(), h.StatusDescription, "" }; h.Close(); return esito; }
-      if (e.Status == WebExceptionStatus.TrustFailure) throw new Exception("Il certificato di Proxmox è cambiato: non invio credenziali.");
-      throw new Exception("Proxmox non è raggiungibile.");
+      if (e.Status == WebExceptionStatus.TrustFailure) throw new Exception(M("Il certificato di Proxmox è cambiato: non invio credenziali.", "The Proxmox certificate has changed: no credentials sent."));
+      throw new Exception(M("Proxmox non è raggiungibile.", "Proxmox is unreachable."));
     }
   }
 }
@@ -231,26 +244,26 @@ function Read-Configurazione {
   if (Test-Path -LiteralPath $Config) { try { $vecchio = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json } catch {} }
   $f = New-Object Windows.Forms.Form -Property @{ Text = 'Condominio Koi'; ClientSize = '440,250'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; StartPosition = 'CenterScreen'; TopMost = $true; Font = (New-Object Drawing.Font 'Segoe UI', 10) }
   $campi = @(); $y = 14
-  foreach ($e in 'Indirizzo di Proxmox (es. 192.168.1.10)', 'ID del token (es. condominio@pve!dashboard)', 'Segreto del token') {
+  foreach ($e in (L 'Indirizzo di Proxmox (es. 192.168.1.10)' 'Proxmox address (e.g. 192.168.1.10)'), (L 'ID del token (es. condominio@pve!dashboard)' 'Token ID (e.g. condominio@pve!dashboard)'), (L 'Segreto del token' 'Token secret')) {
     $f.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = $e; Location = "16,$y"; Size = '408,20' }))
     $t = New-Object Windows.Forms.TextBox -Property @{ Location = "16,$($y + 22)"; Size = '408,26' }
     $f.Controls.Add($t); $campi += $t; $y += 62
   }
   $campi[2].UseSystemPasswordChar = $true
-  $ok = New-Object Windows.Forms.Button -Property @{ Text = 'Collega'; Location = '324,206'; Size = '100,32'; DialogResult = 'OK' }
+  $ok = New-Object Windows.Forms.Button -Property @{ Text = (L 'Collega' 'Connect'); Location = '324,206'; Size = '100,32'; DialogResult = 'OK' }
   $f.Controls.Add($ok); $f.AcceptButton = $ok
   while ($true) {
     if ($f.ShowDialog() -ne 'OK') { return $null }
     $ind = $campi[0].Text.Trim() -replace '^https?://', '' -replace '/.*$', ''
     $id = $campi[1].Text.Trim(); $seg = $campi[2].Text.Trim()
-    if ($ind -notmatch '^([\w.-]+)(?::(\d+))?$') { Show-Avviso 'Indirizzo non valido.'; continue }
+    if ($ind -notmatch '^([\w.-]+)(?::(\d+))?$') { Show-Avviso (L 'Indirizzo non valido.' 'Invalid address.'); continue }
     $nome = $Matches[1]; $pt = 8006; if ($Matches[2]) { $pt = [int]$Matches[2] }
-    if ($id -notmatch '^[^@\s]+@[^!\s]+![\w.-]+$') { Show-Avviso "L'ID del token ha la forma utente@pve!nome."; continue }
-    if ($seg -notmatch '^[0-9a-fA-F-]{36}$') { Show-Avviso 'Il segreto è un codice di 36 caratteri.'; continue }
-    try { $imp = [PveClient]::Fingerprint($nome, $pt) } catch { Show-Avviso "Non riesco a contattare ${nome}:$pt.`n$($_.Exception.GetBaseException().Message)"; continue }
-    $r = [Windows.Forms.MessageBox]::Show("Impronta del certificato di ${nome}:`n`n$imp`n`nÈ uguale a quella in Proxmox, sotto Nodo > Sistema > Certificati (pveproxy-ssl.pem oppure pve-ssl.pem)?", 'Condominio Koi', 'YesNo', 'Question')
+    if ($id -notmatch '^[^@\s]+@[^!\s]+![\w.-]+$') { Show-Avviso (L "L'ID del token ha la forma utente@pve!nome." "The token ID looks like user@pve!name."); continue }
+    if ($seg -notmatch '^[0-9a-fA-F-]{36}$') { Show-Avviso (L 'Il segreto è un codice di 36 caratteri.' 'The secret is a 36-character code.'); continue }
+    try { $imp = [PveClient]::Fingerprint($nome, $pt) } catch { Show-Avviso (L "Non riesco a contattare ${nome}:$pt.`n$(Testo $_.Exception.GetBaseException().Message)" "Cannot reach ${nome}:$pt.`n$(Testo $_.Exception.GetBaseException().Message)"); continue }
+    $r = [Windows.Forms.MessageBox]::Show((L "Impronta del certificato di ${nome}:`n`n$imp`n`nÈ uguale a quella in Proxmox, sotto Nodo > Sistema > Certificati (pveproxy-ssl.pem oppure pve-ssl.pem)?" "Certificate fingerprint of ${nome}:`n`n$imp`n`nDoes it match the one in Proxmox, under Node > System > Certificates (pveproxy-ssl.pem or pve-ssl.pem)?"), 'Condominio Koi', 'YesNo', 'Question')
     if ($r -ne 'Yes') { continue }
-    $c = [ordered]@{ url = "https://${nome}:$pt"; impronta = $imp; nodo = ''
+    $c = [ordered]@{ url = "https://${nome}:$pt"; impronta = $imp; nodo = ''; lingua = $script:lingua
       # Cifrato da Windows: lo può aprire solo questo utente su questo PC
       token = (ConvertTo-SecureString "$id=$seg" -AsPlainText -Force | ConvertFrom-SecureString) }
     if ($vecchio) {
@@ -266,28 +279,28 @@ function Read-Configurazione {
 
 if ($Configura) {
   Read-Configurazione
-  if (-not (Test-Path -LiteralPath $Config)) { 'Configurazione annullata.'; exit 1 }
-  'Configurazione salvata.'
+  if (-not (Test-Path -LiteralPath $Config)) { (L 'Configurazione annullata.' 'Setup cancelled.'); exit 1 }
+  (L 'Configurazione salvata.' 'Configuration saved.')
   exit 0
 }
 
 if ($Comandi) {
-  if (-not (Test-Path -LiteralPath $Config)) { 'Configurazione non trovata: avvia prima la dashboard.'; exit 1 }
+  if (-not (Test-Path -LiteralPath $Config)) { (L 'Configurazione non trovata: avvia prima la dashboard.' 'Configuration not found: start the dashboard first.'); exit 1 }
   $cfg = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
-  'Levette di accensione, spegnimento e riavvio nella finestra di ogni macchina.'
-  'Ogni azione chiede la password di root di Proxmox; funzionano solo via HTTPS o da questo computer.'
-  $attivi = (Read-Host 'Le abilito? [s/N]') -match '^(s|si|y|yes)$'
+  (L 'Levette di accensione, spegnimento e riavvio nella finestra di ogni macchina.' 'Power on, shutdown and restart levers in each machine''s window.')
+  (L 'Ogni azione chiede la password di root di Proxmox; funzionano solo via HTTPS o da questo computer.' 'Every action asks for the Proxmox root password; they only work over HTTPS or from this computer.')
+  $attivi = (Read-Host (L 'Le abilito? [s/N]' 'Enable them? [y/N]')) -match '^(s|si|y|yes)$'
   $cfg | Add-Member -NotePropertyName comandi -NotePropertyValue ([bool]$attivi) -Force
   if ($attivi) {
     try {
       $chiaro = (New-Object Net.NetworkCredential '', (ConvertTo-SecureString $cfg.token)).Password
       $pve = New-Object PveClient $cfg.url, $chiaro, $cfg.impronta
       (($pve.Get('/cluster/resources') | ConvertFrom-Json).data) | Where-Object { $_.type -in 'lxc', 'qemu' -and $_.template -ne 1 } | Sort-Object vmid | ForEach-Object { '{0,6}  {1}' -f $_.vmid, $_.name }
-    } catch { "Non riesco a leggere l'elenco delle macchine." }
-    'Si possono bloccare anche da Proxmox, con il tag koi-bloccato.'
+    } catch { (L "Non riesco a leggere l'elenco delle macchine." "Cannot read the list of machines.") }
+    (L 'Si possono bloccare anche da Proxmox, con il tag koi-bloccato.' 'You can also lock them from Proxmox, with the koi-bloccato tag.')
     $attuali = @(); if ($cfg.PSObject.Properties['bloccati']) { $attuali = @($cfg.bloccati) }
     do {
-      $r = (Read-Host "Numeri da bloccare, separati da virgola (- per nessuno) [$($attuali -join ', ')]").Trim()
+      $r = (Read-Host (L "Numeri da bloccare, separati da virgola (- per nessuno) [$($attuali -join ', ')]" "Numbers to lock, comma separated (- for none) [$($attuali -join ', ')]")).Trim()
     } until ($r -match '^[0-9,; ]*$' -or $r -eq '-')
     if ($r) {
       $nuovi = @([regex]::Matches($r, '\d+') | ForEach-Object { [int]$_.Value } | Sort-Object -Unique)
@@ -295,39 +308,39 @@ if ($Comandi) {
     }
   }
   $cfg | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Config -Encoding UTF8
-  'Salvato. Riavvia la dashboard per applicare.'
+  (L 'Salvato. Riavvia la dashboard per applicare.' 'Saved. Restart the dashboard to apply.')
   exit 0
 }
 
 $azione = $ImpostaPassword -or $DisattivaPassword -or $TokenApi -or $RevocaToken -or $Totp -or $TotpOff
 if ($azione) {
-  if (-not (Test-Path -LiteralPath $Config)) { 'Configurazione non trovata: avvia prima la dashboard.'; exit 1 }
+  if (-not (Test-Path -LiteralPath $Config)) { (L 'Configurazione non trovata: avvia prima la dashboard.' 'Configuration not found: start the dashboard first.'); exit 1 }
   $cfg = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
   if (-not $cfg.PSObject.Properties['accesso']) { $cfg | Add-Member -NotePropertyName accesso -NotePropertyValue ([pscustomobject]@{}) }
   $acc = $cfg.accesso
   if ($ImpostaPassword) {
-    $p1 = (New-Object Net.NetworkCredential '', (Read-Host 'Nuova password' -AsSecureString)).Password
-    if ($p1.Length -lt 8) { 'La password deve avere almeno 8 caratteri.'; exit 1 }
-    $p2 = (New-Object Net.NetworkCredential '', (Read-Host 'Ripeti la password' -AsSecureString)).Password
-    if ($p1 -ne $p2) { 'Le password non coincidono.'; exit 1 }
+    $p1 = (New-Object Net.NetworkCredential '', (Read-Host (L 'Nuova password' 'New password') -AsSecureString)).Password
+    if ($p1.Length -lt 8) { (L 'La password deve avere almeno 8 caratteri.' 'The password must be at least 8 characters.'); exit 1 }
+    $p2 = (New-Object Net.NetworkCredential '', (Read-Host (L 'Ripeti la password' 'Repeat the password') -AsSecureString)).Password
+    if ($p1 -ne $p2) { (L 'Le password non coincidono.' 'The passwords do not match.'); exit 1 }
     $hash = [Sicurezza]::HashPassword($p1)
     if ($acc.PSObject.Properties['password']) { $acc.password = $hash } else { $acc | Add-Member -NotePropertyName password -NotePropertyValue $hash }
-    'Password impostata.'
+    (L 'Password impostata.' 'Password set.')
   }
   if ($DisattivaPassword) {
     if ($acc.PSObject.Properties['password']) { $acc.PSObject.Properties.Remove('password') }
-    'Password disattivata.'
+    (L 'Password disattivata.' 'Password removed.')
   }
   if ($Totp) {
     $segreto = [Sicurezza]::NuovoSegretoTotp()
     if ($acc.PSObject.Properties['totp']) { $acc.totp = $segreto } else { $acc | Add-Member -NotePropertyName totp -NotePropertyValue $segreto }
-    'TOTP attivato.'
-    "Segreto: $segreto"
+    (L 'TOTP attivato.' 'TOTP turned on.')
+    (L "Segreto: $segreto" "Secret: $segreto")
     "URI: otpauth://totp/Condominio%20Koi?secret=$segreto&issuer=Condominio%20Koi"
   }
   if ($TotpOff) {
     if ($acc.PSObject.Properties['totp']) { $acc.PSObject.Properties.Remove('totp') }
-    'TOTP disattivato.'
+    (L 'TOTP disattivato.' 'TOTP turned off.')
   }
   if ($TokenApi) {
     $token = [Sicurezza]::TokenCasuale()
@@ -335,23 +348,23 @@ if ($azione) {
     if ($acc.PSObject.Properties['token'] -and $acc.token) { $elenco = @($acc.token | Where-Object { $_.nome -ne $TokenApi }) }
     $elenco += [pscustomobject]@{ nome = $TokenApi; hash = [Sicurezza]::Sha256Hex($token) }
     if ($acc.PSObject.Properties['token']) { $acc.token = $elenco } else { $acc | Add-Member -NotePropertyName token -NotePropertyValue $elenco }
-    "Token API '$TokenApi' creato. Copialo ora, non verrà mostrato di nuovo:"
+    (L "Token API '$TokenApi' creato. Copialo ora, non verrà mostrato di nuovo:" "API token '$TokenApi' created. Copy it now, it will not be shown again:")
     $token
   }
   if ($RevocaToken) {
     $prima = @()
     if ($acc.PSObject.Properties['token'] -and $acc.token) { $prima = @($acc.token) }
     $elenco = @($prima | Where-Object { $_.nome -ne $RevocaToken })
-    if ($elenco.Count -eq $prima.Count) { "Token '$RevocaToken' non trovato."; exit 1 }
+    if ($elenco.Count -eq $prima.Count) { (L "Token '$RevocaToken' non trovato." "Token '$RevocaToken' not found."); exit 1 }
     $acc.token = $elenco
-    "Token API '$RevocaToken' revocato."
+    (L "Token API '$RevocaToken' revocato." "API token '$RevocaToken' revoked.")
   }
   $cfg | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Config -Encoding UTF8
   exit 0
 }
 
 if ($Riconfigura -or -not (Test-Path -LiteralPath $Config)) { Read-Configurazione }
-if (-not (Test-Path -LiteralPath $Config)) { 'Nessuna configurazione: chiudo.'; exit 1 }
+if (-not (Test-Path -LiteralPath $Config)) { (L 'Nessuna configurazione: chiudo.' 'No configuration: exiting.'); exit 1 }
 $cfg = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
 $chiaro = (New-Object Net.NetworkCredential '', (ConvertTo-SecureString $cfg.token)).Password
 $pve = New-Object PveClient $cfg.url, $chiaro, $cfg.impronta
@@ -368,9 +381,9 @@ function Test-Permessi {
   # Il token deve poter solo leggere: tutti i privilegi di PVEAuditor finiscono in .Audit
   $p = Get-Pve '/access/permissions'
   $nomi = @($p.PSObject.Properties | ForEach-Object { $_.Value.PSObject.Properties.Name } | Sort-Object -Unique)
-  if (-not $nomi.Count) { throw "Il token non ha permessi. In Proxmox assegna il ruolo PVEAuditor sul percorso / al token e al suo utente." }
+  if (-not $nomi.Count) { throw (M "Il token non ha permessi. In Proxmox assegna il ruolo PVEAuditor sul percorso / al token e al suo utente." "The token has no permissions. In Proxmox give the PVEAuditor role on path / to the token and to its user.") }
   $troppi = @($nomi | Where-Object { $_ -notlike '*.Audit' })
-  if ($troppi.Count) { throw "Il token può fare più che leggere ($($troppi[0..2] -join ', ')). Usane uno con il solo ruolo PVEAuditor." }
+  if ($troppi.Count) { throw (M "Il token può fare più che leggere ($($troppi[0..2] -join ', ')). Usane uno con il solo ruolo PVEAuditor." "The token can do more than read ($($troppi[0..2] -join ', ')). Use one with only the PVEAuditor role.") }
   $script:permessiOk = $true
 }
 
@@ -441,7 +454,7 @@ function Read-Proxmox([string]$richiesto) {
   # nodo scritto in configurazione: si vede solo quello
   $script:nomiNodi = @(); if (-not $cfg.nodo) { $script:nomiNodi = @($nodi | ForEach-Object { [string]$_.node } | Sort-Object) }
   $nodo = if ($richiesto -and $script:nomiNodi -ccontains $richiesto) { $richiesto } else { Get-Nodo $nodi }
-  if (-not $nodo) { throw 'Il token non vede nessun nodo acceso.' }
+  if (-not $nodo) { throw (M 'Il token non vede nessun nodo acceso.' 'The token sees no node that is powered on.') }
   $tutti = @($tutto | Where-Object { $_.type -in 'lxc', 'qemu' -and $_.template -ne 1 } | Sort-Object vmid)
   $ospiti = @($tutti | Where-Object { $_.node -eq $nodo })
   # le cadute si seguono anche sui nodi che nessuno sta guardando
@@ -456,7 +469,7 @@ function Read-Proxmox([string]$richiesto) {
     $script:scelta.nodes = @($nodi | Sort-Object node | ForEach-Object { [ordered]@{ name = [string]$_.node; online = ($_.status -eq 'online'); down = [int]$cadute[$_.node] } })
   }
   try { $st = Get-Pve "/nodes/$nodo/status" } catch {
-    if (@($nodi | Where-Object { $_.node -eq $nodo -and $_.status -ne 'online' }).Count) { throw "Il nodo $nodo è spento o non raggiungibile." }
+    if (@($nodi | Where-Object { $_.node -eq $nodo -and $_.status -ne 'online' }).Count) { throw (M "Il nodo $nodo è spento o non raggiungibile." "Node $nodo is off or unreachable.") }
     throw
   }
   $pausa = @{}
@@ -539,31 +552,31 @@ function Add-ComandoFallito([string]$ip) {
 function Invoke-Azione([string]$ip, [int64]$vmid, [string]$azione, [string]$password, [string]$codice) {
   # la macchina si cerca con il token: nodo, tipo e blocchi non li decide il browser
   $o = @(Get-Pve '/cluster/resources' | Where-Object { $_.type -in 'lxc', 'qemu' -and $_.vmid -eq $vmid -and $_.template -ne 1 })[0]
-  if (-not $o -or ($cfg.nodo -and $o.node -ne $cfg.nodo)) { return New-Esito 404 'Macchina non trovata.' }
-  if (Get-Blocco $o) { return New-Esito 403 'Questa macchina ha le levette bloccate.' }
+  if (-not $o -or ($cfg.nodo -and $o.node -ne $cfg.nodo)) { return New-Esito 404 (M 'Macchina non trovata.' 'Machine not found.') }
+  if (Get-Blocco $o) { return New-Esito 403 (M 'Questa macchina ha le levette bloccate.' 'The levers of this machine are locked.') }
   $serve = 'running'; if ($azione -eq 'start') { $serve = 'stopped' }
-  if ($o.status -ne $serve) { return New-Esito 409 'La macchina non è nello stato giusto per questo comando.' }
+  if ($o.status -ne $serve) { return New-Esito 409 (M 'La macchina non è nello stato giusto per questo comando.' 'The machine is not in the right state for this command.') }
   $r = Send-Pve '/access/ticket' @{ username = 'root@pam'; password = $password }
   if ($r.stato -eq 200 -and $r.dati.NeedTFA) {
-    if ($codice -notmatch '^[0-9]{6}$') { return New-Esito 401 'Root usa la verifica in due passaggi: scrivi il codice a 6 cifre.' $true }
+    if ($codice -notmatch '^[0-9]{6}$') { return New-Esito 401 (M 'Root usa la verifica in due passaggi: scrivi il codice a 6 cifre.' 'Root uses two-factor authentication: enter the 6-digit code.') $true }
     $r = Send-Pve '/access/ticket' @{ username = 'root@pam'; password = "totp:$codice"; 'tfa-challenge' = [string]$r.dati.ticket }
   }
-  if ($r.stato -eq 401) { Add-ComandoFallito $ip; return New-Esito 401 'Password di root o codice non validi.' }
-  if ($r.stato -ne 200 -or -not $r.dati.ticket -or $r.dati.NeedTFA) { return New-Esito 502 "Proxmox non ha concesso l'accesso (errore $($r.stato))." }
+  if ($r.stato -eq 401) { Add-ComandoFallito $ip; return New-Esito 401 (M 'Password di root o codice non validi.' 'Wrong root password or code.') }
+  if ($r.stato -ne 200 -or -not $r.dati.ticket -or $r.dati.NeedTFA) { return New-Esito 502 (M "Proxmox non ha concesso l'accesso (errore $($r.stato))." "Proxmox did not grant access (error $($r.stato)).") }
   $script:comandiErrati.Remove($ip)
   $c = Send-Pve "/nodes/$($o.node)/$($o.type)/$vmid/status/$azione" $null ([string]$r.dati.ticket) ([string]$r.dati.CSRFPreventionToken)
-  if ($c.stato -ne 200) { return New-Esito 502 "Proxmox ha rifiutato il comando: $($c.motivo)" }
+  if ($c.stato -ne 200) { return New-Esito 502 (M "Proxmox ha rifiutato il comando: $($c.motivo)" "Proxmox rejected the command: $($c.motivo)") }
   New-Esito 200 ''
 }
 
 function Invoke-Comando([string]$ip, $vmid, [string]$azione, [string]$password, [string]$codice) {
-  if ($cfg.comandi -ne $true) { return New-Esito 403 'I comandi sono disattivati in configurazione.' }
-  if ($azione -cnotin 'start', 'shutdown', 'reboot' -or -not ($vmid -is [int] -or $vmid -is [long]) -or -not $password) { return New-Esito 400 'Richiesta non valida.' }
+  if ($cfg.comandi -ne $true) { return New-Esito 403 (M 'I comandi sono disattivati in configurazione.' 'Controls are disabled in the configuration.') }
+  if ($azione -cnotin 'start', 'shutdown', 'reboot' -or -not ($vmid -is [int] -or $vmid -is [long]) -or -not $password) { return New-Esito 400 (M 'Richiesta non valida.' 'Invalid request.') }
   $v = $script:comandiErrati[$ip]
-  if ($v -and [double]$v.fine -gt (Get-OraMonotona)) { return New-Esito 429 'Troppi tentativi. Riprova più tardi.' }
+  if ($v -and [double]$v.fine -gt (Get-OraMonotona)) { return New-Esito 429 (M 'Troppi tentativi. Riprova più tardi.' 'Too many attempts. Try again later.') }
   try { $e = Invoke-Azione $ip $vmid $azione $password $codice.Trim() } catch { $e = New-Esito 502 $_.Exception.GetBaseException().Message }
-  $come = 'inviato'; if (-not $e.risposta.ok) { $come = $e.risposta.errore }
-  [Console]::WriteLine("comando: $azione di $vmid da ${ip}: $come")
+  $come = L 'inviato' 'sent'; if (-not $e.risposta.ok) { $come = Testo $e.risposta.errore }
+  [Console]::WriteLine((L "comando: $azione di $vmid da ${ip}: $come" "command: $azione of $vmid from ${ip}: $come"))
   $e
 }
 
@@ -576,16 +589,21 @@ function Read-Cache([string]$nodo) {
       $d = [ordered]@{ ok = $false; error = $_.Exception.GetBaseException().Message }
       foreach ($c in $script:scelta.Keys) { $d[$c] = $script:scelta[$c] }
     }
-    $l = @{ t = Get-Date; dati = ($d | ConvertTo-Json -Depth 5 -Compress) }; $letture[$nodo] = $l
+    $json = @{}; $errore = [string]$d.error
+    foreach ($li in 'it', 'en') {
+      if ($errore) { $d.error = Testo $errore $li }
+      $json[$li] = ($d | ConvertTo-Json -Depth 5 -Compress)
+    }
+    $l = @{ t = Get-Date; dati = $json }; $letture[$nodo] = $l
   }
   $l.dati
 }
 
-function Get-Stato([string]$nodo) {
+function Get-Stato([string]$nodo, [string]$lingua = 'it') {
   # Una lettura ogni 4 secondi per nodo; un nome inventato non crea nuove letture
   if ($nodo -and -not $script:nomiNodi.Count) { $null = Read-Cache '' }
   if ($script:nomiNodi -cnotcontains $nodo) { $nodo = '' }
-  Read-Cache $nodo
+  (Read-Cache $nodo)[$lingua]
 }
 
 # Accesso: stessa logica e stesso formato di configurazione di server.py
@@ -721,7 +739,13 @@ function Send-Risposta($x, [int]$codice, [string]$tipo, [string]$corpo, [string]
   if ($x.Request.HttpMethod -ne 'HEAD') { $x.Response.OutputStream.Write($b, 0, $b.Length) }
 }
 
+function Get-LinguaRichiesta($richiesta) {
+  # chi usa l'API senza intestazione riceve l'italiano, come prima
+  if ([string]$richiesta.Headers['X-Lingua'] -ceq 'en') { 'en' } else { 'it' }
+}
+
 function Send-Json($x, [int]$codice, $oggetto, [string]$cookie = '') {
+  if ($oggetto.errore) { $oggetto.errore = Testo $oggetto.errore (Get-LinguaRichiesta $x.Request) }
   Send-Risposta $x $codice 'application/json; charset=utf-8' ($oggetto | ConvertTo-Json -Compress -Depth 5) $cookie
 }
 
@@ -746,11 +770,11 @@ if ($ascolto -eq 'locale') {
   $urlLocale = "http://${ascolto}:$Porta/"
 }
 try { $http.Start() } catch {
-  "Impossibile ascoltare su $ascolto`:$Porta. La porta può essere occupata oppure (per l'ascolto sulla rete) serve avviare come amministratore o registrare l'indirizzo con netsh http add urlacl."
+  (L "Impossibile ascoltare su $ascolto`:$Porta. La porta può essere occupata oppure (per l'ascolto sulla rete) serve avviare come amministratore o registrare l'indirizzo con netsh http add urlacl." "Cannot listen on $ascolto`:$Porta. The port may be in use, or (to listen on the network) you need to run as administrator or register the address with netsh http add urlacl.")
   exit 1
 }
 "Condominio Koi: $urlLocale"
-'Lascia aperta questa finestra. Per fermare: Ctrl+C.'
+(L 'Lascia aperta questa finestra. Per fermare: Ctrl+C.' 'Keep this window open. To stop: Ctrl+C.')
 if (-not $NoBrowser) { Start-Process $urlLocale }
 try {
   $attesa = $http.BeginGetContext($null, $null)
@@ -772,7 +796,7 @@ try {
             $x.Response.Headers['X-Condominio-Comandi'] = $come
           }
           if (-not $script:authAttiva) {
-            Send-Risposta $x 200 'application/json; charset=utf-8' (Get-Stato $nodoChiesto)
+            Send-Risposta $x 200 'application/json; charset=utf-8' (Get-Stato $nodoChiesto (Get-LinguaRichiesta $x.Request))
           } else {
             $x.Response.Headers['X-Condominio-Accesso'] = '1'
             $token = Get-CookieSessione $x.Request
@@ -781,7 +805,7 @@ try {
             if ($token -and (Test-Sessione $token)) { $valido = $true }
             elseif ($autor -match '(?i)^bearer\s+(.+)$') { if (Test-TokenApi $Matches[1].Trim()) { $valido = $true } }
             if ($valido) {
-              Send-Risposta $x 200 'application/json; charset=utf-8' (Get-Stato $nodoChiesto)
+              Send-Risposta $x 200 'application/json; charset=utf-8' (Get-Stato $nodoChiesto (Get-LinguaRichiesta $x.Request))
             } else {
               Send-Json $x 401 @{ ok = $false; accesso = $true; totp = [bool]$script:totpSegreto }
             }
@@ -792,18 +816,18 @@ try {
         if (-not $noto) {
           Send-Risposta $x 404 'text/plain; charset=utf-8' ''
         } elseif ([string]$x.Request.Headers['X-Richiesta'] -ne 'koi') {
-          Send-Json $x 403 @{ ok = $false; errore = 'Richiesta non valida.' }
+          Send-Json $x 403 @{ ok = $false; errore = (M 'Richiesta non valida.' 'Invalid request.') }
         } elseif ($percorso -eq '/api/logout') {
           $preso = Get-CookieSessione $x.Request
           if ($preso) { $script:sessioni.Remove($preso) }
           Send-Json $x 200 @{ ok = $true } (Nuovo-Cookie '' 0 $x.Request)
         } elseif ($percorso -eq '/api/comando' -and $script:authAttiva -and -not (Test-Sessione (Get-CookieSessione $x.Request))) {
           # il token API dà solo lettura: per comandare serve la sessione della pagina
-          Send-Json $x 401 @{ ok = $false; accesso = $true; errore = 'Accedi di nuovo alla dashboard.' }
+          Send-Json $x 401 @{ ok = $false; accesso = $true; errore = (M 'Accedi di nuovo alla dashboard.' 'Log in to the dashboard again.') }
         } elseif ($percorso -eq '/api/comando' -and -not (Test-CanaleSicuro $x.Request)) {
-          Send-Json $x 403 @{ ok = $false; errore = 'La password di root viaggia solo su HTTPS o dal computer stesso.' }
+          Send-Json $x 403 @{ ok = $false; errore = (M 'La password di root viaggia solo su HTTPS o dal computer stesso.' 'The root password only travels over HTTPS or from the computer itself.') }
         } elseif ($x.Request.ContentLength64 -lt 0 -or $x.Request.ContentLength64 -gt 4096) {
-          Send-Json $x 413 @{ ok = $false; errore = 'Richiesta troppo grande.' }
+          Send-Json $x 413 @{ ok = $false; errore = (M 'Richiesta troppo grande.' 'Request too large.') }
         } else {
           $dati = $null
           try {
@@ -812,7 +836,7 @@ try {
             $dati = $testo | ConvertFrom-Json
           } catch { $dati = $null }
           if ($null -eq $dati) {
-            Send-Json $x 400 @{ ok = $false; errore = 'Richiesta non valida.' }
+            Send-Json $x 400 @{ ok = $false; errore = (M 'Richiesta non valida.' 'Invalid request.') }
           } elseif ($percorso -eq '/api/comando') {
             $e = Invoke-Comando (Get-IpClient $x.Request) $dati.id ([string]$dati.azione) ([string]$dati.password) ([string]$dati.codice)
             if ($e.risposta.ok) { $letture.Clear() }
@@ -823,9 +847,9 @@ try {
               Send-Json $x 200 @{ ok = $true } (Nuovo-Cookie $r.token ([int]$script:sessioneSec) $x.Request)
             } elseif ($r.esito -eq 'bloccato') {
               $x.Response.Headers['Retry-After'] = [string]([int]$script:bloccoSec)
-              Send-Json $x 429 @{ ok = $false; bloccato = $true; errore = 'Troppi tentativi. Riprova più tardi.' }
+              Send-Json $x 429 @{ ok = $false; bloccato = $true; errore = (M 'Troppi tentativi. Riprova più tardi.' 'Too many attempts. Try again later.') }
             } else {
-              Send-Json $x 401 @{ ok = $false; errore = 'Password o codice non validi.'; totp = [bool]$script:totpSegreto }
+              Send-Json $x 401 @{ ok = $false; errore = (M 'Password o codice non validi.' 'Wrong password or code.'); totp = [bool]$script:totpSegreto }
             }
           }
         }

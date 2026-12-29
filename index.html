@@ -102,6 +102,9 @@ dl.info{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dl.inf
 #wnota{margin-bottom:10px}#wnota:empty,#wlocktxt:empty{display:none}#cerr{color:#ff9a70}#cerr:empty{display:none}
 #conf label[hidden],#conf input[hidden]{display:none}.w95:disabled{opacity:.5;cursor:wait}
 #apri{justify-self:start}
+/* le legature di Pixelify Sans deformano parole come Confirm */
+*{font-variant-ligatures:none!important}
+#lingua{width:auto;min-height:36px;padding:4px 8px}
 </style>
 </head>
 <body>
@@ -110,6 +113,7 @@ dl.info{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dl.inf
   <h1 id="host">Condominio pve-01</h1>
   <p class="soft" id="sum" role="status"></p>
   <button id="esci" type="button" hidden>Esci</button>
+  <select id="lingua" aria-label="Lingua / Language"><option value="it">Italiano</option><option value="en">English</option></select>
 </header>
 <div class="row" id="nodes" role="group" aria-label="Nodi del cluster" style="margin:0 0 12px" hidden></div>
 <div class="layout">
@@ -182,10 +186,27 @@ dl.info{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dl.inf
 <script>
 {
 const $=i=>document.getElementById(i), R=Math.random, LIVE='live' in document.body.dataset;
+/* ---------- Lingua: scelta salvata, altrimenti quella del browser ---------- */
+let scelta='';try{scelta=localStorage.getItem('koi-lingua')||''}catch{}
+const LINGUA=scelta==='it'||scelta==='en'?scelta:/^it\b/i.test(navigator.language||'it')?'it':'en',EN=LINGUA==='en',T=(it,en)=>EN?en:it;
+const virgola=s=>EN?String(s):String(s).replace('.',',');
 let W=496,H=300;
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)), lerp=(a,b,t)=>a+(b-a)*t;
 // Generatore con seme: lo sfondo resta uguale a ogni caricamento
 let seed=7; const rnd=()=>((seed=seed*16807%2147483647)-1)/2147483646;
+
+$('lingua').value=LINGUA;
+$('lingua').onchange=e=>{try{localStorage.setItem('koi-lingua',e.target.value)}catch{}location.reload()};
+document.documentElement.lang=LINGUA;
+if(EN){
+ // [selettore, testo] oppure [selettore, valore, attributo]: si cambia solo il primo nodo di testo, i figli restano
+ for(const[q,v,a]of[['#esci','Log out'],['#nodes','Cluster nodes','aria-label'],['section[aria-label=Scena]','Scene','aria-label'],['.scroll','Scrollable pixel art scene','aria-label'],['#view','Apartment building with four flats, a small house and a koi pond. The values are described in the panel.','aria-label'],
+  ['#scen','Scenarios','aria-label'],['#note','Demo data: this page is not connected to your server. Click a home or a koi to open its card.'],['.panel','Controls','aria-label'],['#apri','Open the card'],['label[for=who] span','Home'],['label[for=state] span','State '],['label[for=hour] span','Time of day '],['#pause','Pause animation'],
+  ['#wx','Close','aria-label'],['#win fieldset:nth-of-type(1) legend','Home'],['#win fieldset:nth-of-type(2) legend','Resources'],['.res:nth-of-type(3) p span','Disk'],['#win fieldset:nth-of-type(3) legend','Power'],['#lp','Power','aria-label'],['#lr>span:last-child','RESTART'],['#win fieldset:nth-of-type(4) legend','Details'],
+  ['#cpw-l span','root@pam password'],['#ccod-l span','6-digit code'],['#csi','Confirm'],['#cno','Cancel'],['#login p.soft','Restricted access to the dashboard.'],['#login-totp-label span','6-digit code'],['#login button','Log in']]){
+  const e=document.querySelector(q);if(!e)continue;if(a)e.setAttribute(a,v);else e.firstChild.nodeValue=v}
+ document.querySelector('footer').lastChild.nodeValue=', Apache 2.0 license. Independent project, not affiliated with Proxmox.';
+}
 
 /* ---------- Dati finti ----------
    dl/ul sono posizioni del cursore 0-100 su scala logaritmica (0-999 Mb/s) */
@@ -223,7 +244,7 @@ function layout(){
  for(let j=0;j<nh;j++)HOUSES.push({x:PW+j*118,y:0,f:0});
  V.forEach((g,i)=>{const h=HOUSES[i%nh];Object.assign(g,{x:256+h.x,y:142-h.f*65+DY,w:98,h:54});h.f++});
 }
-const STATES={on:'Acceso',off:'Spento',down:'Caduto',paused:'In pausa',unk:'Sconosciuto'};
+const STATES={on:T('Acceso','On'),off:T('Spento','Off'),down:T('Caduto','Crashed'),paused:T('In pausa','Paused'),unk:T('Sconosciuto','Unknown')};
 const SCEN={
  'Giornata normale':[[52,55,20,45,'on'],[5,22,12,10,'on'],[24,86,8,14,'on'],[30,40,55,25,'off'],[16,48,14,12,'on']],
  'Notte tranquilla':[[2,30,0,0,'on'],[3,20,6,5,'on'],[4,60,0,0,'on'],[1,25,4,2,'on'],[6,42,5,5,'on']],
@@ -403,7 +424,7 @@ function paintRoom(g){
  area(x,y+h-7,w,7,(X,Y,i,j)=>{const v=Y-(y+h-7),u=(X-x-w/2)/(1+v*.05);return v<.5?WOOD[0]:Math.abs(u%9)<.5?WOOD[1]:dith(WOOD,.44+v*.035+(noise(X*.2,Y*2)-.5)*.35,i,j)});
  // porta
  const dx=x+w-15,dy=y+h-33;box(dx-1.5,dy-1.5,14,28.5,WOOD[0]);bev(dx-1,dy-1,13,28,WOOD,3);plank(dx+1,dy+1,9,25.5,WOOD,.45,1);for(const q of[3,14]){box(dx+2,dy+q,7,q===3?8:9,WOOD[1]);plank(dx+2.5,dy+q+.5,6,q===3?7:8,WOOD,.55,1)}box(dx+8.5,dy+12.5,1,1.5,GOLD[3]);
- ({empty(){area(x,y,w,h,()=>'#070a18aa');bev(x+30,y+17,38,13,CARD,4);text('AFFITTASI',x+31,y+21,'#4a1c12')},
+ ({empty(){area(x,y,w,h,()=>'#070a18aa');bev(x+30,y+17,38,13,CARD,4);text(T('AFFITTASI','FOR RENT'),x+31,y+21,'#4a1c12')},
   studio(){
    bev(x+36,y+6,20,18,WOOD,3);area(x+37.5,y+7.5,17,15,(X,Y,i,j)=>dith(['#3f7fa8','#78b4cc','#c4e2dc'],(Y-y-7)/15,i,j));for(let i=0;i<8;i++)box(x+38+i*2,y+18-hash(i,3)*4,2,4.5+hash(i,3)*4,LEAF[2+(i&1)]);box(x+45.5,y+7.5,1,15,WOOD[4]);box(x+37.5,y+14,17,1,WOOD[4]);
    for(const q of[34,55])area(x+q,y+4,4,22,(X,Y,i,j)=>dith(TILE,.5+Math.sin((X-x-q)*3)*.3,i,j));bev(x+64,y+8,12,9,GOLD,1);area(x+65.5,y+9.5,9,6,(X,Y,i,j)=>dith(MAPLE,(Y-y-9)/7,i,j));
@@ -561,7 +582,7 @@ function room(g,i){
  if(sel||hi){c.strokeStyle=sel?'#f47b41':'#f5ecd6';c.lineWidth=1;c.strokeRect(x-.5,y-.5,w+1,h+1)}
 }
 function basement(t){
- const y=207;[['CPU',t.cpu],['RAM',t.ram],['DISCHI',HOST.disk]].forEach(([n,v],i)=>{const x=18+i*72,p=Math.round(v)+'%';box(x,y,64,9,'#0f171de0');text(n,x+3,y+2,'#f5ecd6');text(p,x+61-tw(p),y+2,v>=90?'#ff7a68':'#a9e0b8')});
+ const y=207;[['CPU',t.cpu],['RAM',t.ram],[T('DISCHI','DISKS'),HOST.disk]].forEach(([n,v],i)=>{const x=18+i*72,p=Math.round(v)+'%';box(x,y,64,9,'#0f171de0');text(n,x+3,y+2,'#f5ecd6');text(p,x+61-tw(p),y+2,v>=90?'#ff7a68':'#a9e0b8')});
  const f=t.cpu/100;for(let i=0;i<20;i+=.5){const e=1-Math.pow(Math.abs(i-10)/10,2)*.5,q=(2+f*13)*e*(.55+.45*noise(i*.6,tick*.12));for(let k=0;k<q;k+=1)box(40+i,250.5-k,.5,1,GOLDF[Math.min(4,Math.floor(k/q*5))])}box(40,250,20,1.5,'#4a1c12');
  const an=Math.PI*(1+f);for(let q=0;q<4;q+=.5)box(50+Math.cos(an)*q,228+Math.sin(an)*q,1,.5,RED[2]);
  const lv=38*t.ram/100,hot=t.ram>=90,rr=hot?RED:WATER;for(let i=0;i<36;i+=.5){const u=i/36,sf=Math.sin(tick*.08+i*.5)*.7;box(103.5+i,258.5-lv+sf,.5,lv-sf,rr[hot?(u<.2?2:u<.7?2:1):u<.15?4:u<.6?3:2]);box(103.5+i,258.5-lv+sf,.5,1,hot?RED[4]:'#a8e0e4')}box(107,221,1.5,37,'#ffffff30');for(let i=1;i<8;i++)box(135,220+i*4.7,i%2?3:5,.5,'#d6dfdc');
@@ -622,15 +643,15 @@ function draw(){
  for(const[y,d]of[[187,1],[197,-1]])for(let i=0;i<3;i+=.5)box(356.5-(3-i),d>0?y+2.5+i:y+2.5-i,6-i*2,.5,ink);box(355.5,187,2,2.5,ink);box(355.5,199.5,2,2.5,ink);text(fmt(sm.d)+' M{/}',363,187,ink);text(fmt(sm.u)+' M{/}',363,197,ink)});
  if(k.storm&&!S.fog){for(let i=0;i<170;i++){const x=(i*47-tick*2)%W,y=(i*61+tick*7)%H,X=(x+W)%W;if(!G.some(g=>X>=g.x-2&&X<g.x+g.w+2&&y>=g.y-15&&y<g.y+g.h)&&!(X<232+PW&&y>198+DY))box(X,y,.5,4+i%3,i%3?'#8fb0c8':'#d3e6f0')}if(tick%170<4&&!S.paused){box(380,16,2,22,'#fff7c4');box(375,36,7,2,'#fff7c4');box(374,38,2,24,'#fff7c4')}}
  for(const i of new Set([S.sel,hover]))if(fish[i]?.vis>.5)plate(G[i].name,fish[i].x+PX,fish[i].y-21+DY+PY,i===S.sel?'#f47b41':'#f5ecd6');
- if(S.fog){c.fillStyle='rgba(150,162,166,.5)';c.fillRect(0,0,W,H);c.globalAlpha=.5;for(let i=0;i<22;i++){const x=((i*97+fogT*(.2+i%3*.15))%(W+260))-230,y=(i*47)%(H-10)-20;c.drawImage(cloud(i%4,'#dfe6e4','#b4c0c2'),0,0,140,48,Math.round(x*2)/2,y,210,62)}c.globalAlpha=1;at(W/2-240,H/2-150,()=>{box(149,133,182,30,'#f47b41');box(150,134,180,28,'#14202a');const a=S.err?'DATI NON DISPONIBILI':'PROXMOX NON RISPONDE',b=S.err&&!G.length?'IL MOTIVO IN ALTO A DESTRA':"SCENA FERMA ALL'ULTIMO DATO";text(a,240-tw(a)/2,140,'#ff9a70');text(b,240-tw(b)/2,150,'#f5ecd6')})}
+ if(S.fog){c.fillStyle='rgba(150,162,166,.5)';c.fillRect(0,0,W,H);c.globalAlpha=.5;for(let i=0;i<22;i++){const x=((i*97+fogT*(.2+i%3*.15))%(W+260))-230,y=(i*47)%(H-10)-20;c.drawImage(cloud(i%4,'#dfe6e4','#b4c0c2'),0,0,140,48,Math.round(x*2)/2,y,210,62)}c.globalAlpha=1;at(W/2-240,H/2-150,()=>{box(149,133,182,30,'#f47b41');box(150,134,180,28,'#14202a');const a=S.err?T('DATI NON DISPONIBILI','DATA UNAVAILABLE'):T('PROXMOX NON RISPONDE','PROXMOX NOT RESPONDING'),b=S.err&&!G.length?T('IL MOTIVO IN ALTO A DESTRA','REASON AT THE TOP RIGHT'):T("SCENA FERMA ALL'ULTIMO DATO","SCENE FROZEN AT LAST DATA");text(a,240-tw(a)/2,140,'#ff9a70');text(b,240-tw(b)/2,150,'#f5ecd6')})}
  out.imageSmoothingEnabled=false;out.drawImage(main.canvas,0,0,W*VS,H*VS);
 }
-const uptime=()=>{const u=HOST.up,d=Math.floor(u/86400),h=Math.floor(u/3600);return!u?'IN ATTESA DEI DATI':d>1?`ACCESO DA ${d} GIORNI`:h>1?`ACCESO DA ${h} ORE`:'ACCESO DA POCO'};
+const uptime=()=>{const u=HOST.up,d=Math.floor(u/86400),h=Math.floor(u/3600);return!u?T('IN ATTESA DEI DATI','WAITING FOR DATA'):d>1?T(`ACCESO DA ${d} GIORNI`,`UP FOR ${d} DAYS`):h>1?T(`ACCESO DA ${h} ORE`,`UP FOR ${h} HOURS`):T('ACCESO DA POCO','JUST STARTED')};
 function drawStatic(){
  seed=7;SUB.length=0;let l=c=buffer();
  at(0,DY,()=>{paintGround();paintTrees();paintBuilding();paintEdge();at(PX,PY,()=>{paintPond();paintRim()})});statC=flush(l);
  l=c=buffer();at(0,DY,()=>{paintIvy();at(PX,PY,paintTop)});topC=flush(l);
- l=c=buffer();G.forEach(paintRoom);at(0,DY,()=>{for(const e of CELLS)if(!e.g){paintRoom({...e,kind:'empty'});box(e.x-1,e.y-11,e.w+2,10.5,'#0b1014');box(e.x,e.y-10,e.w,8.5,'#14202a');text('SFITTO',e.x+9,e.y-8,'#7f8b90')}});at(PW/2,DY+PY/2,paintBasement);innC=flush(l);c=main;
+ l=c=buffer();G.forEach(paintRoom);at(0,DY,()=>{for(const e of CELLS)if(!e.g){paintRoom({...e,kind:'empty'});box(e.x-1,e.y-11,e.w+2,10.5,'#0b1014');box(e.x,e.y-10,e.w,8.5,'#14202a');text(T('SFITTO','VACANT'),e.x+9,e.y-8,'#7f8b90')}});at(PW/2,DY+PY/2,paintBasement);innC=flush(l);c=main;
 }
 // Prepara la scena per gli alloggi presenti in G
 function build(){resize();G.forEach(initG);newFish();drawStatic();fresh=true}
@@ -655,31 +676,33 @@ function loop(ts){
  else if(dirty){if(fresh){for(let i=0;i<320;i++)step();fresh=false}else snap();draw();dirty=false}}
 
 /* ---------- Pannello ---------- */
-$('scen').innerHTML=Object.keys(SCEN).map(n=>`<button data-s="${n}">${n}</button>`).join('');
+const SCEN_EN={'Giornata normale':'Normal day','Notte tranquilla':'Quiet night','Grande download':'Big download','Tutto sotto stress':'Everything under stress','Un servizio è caduto':'A service crashed','Proxmox non risponde':'Proxmox not responding'};
+$('scen').innerHTML=Object.keys(SCEN).map(n=>`<button data-s="${n}">${T(n,SCEN_EN[n])}</button>`).join('');
 const listWho=()=>$('who').replaceChildren(...G.map((g,i)=>new Option(`${g.name} (${g.type} ${g.id})`,i)));
-const speed=v=>fmt(LIVE?v:mbps(v)).replace('.',',')+' Mb/s';
+const speed=v=>virgola(fmt(LIVE?v:mbps(v)))+' Mb/s';
+const WHO={proiezionista:'projectionist',portiere:'doorman',archivista:'archivist',elettricista:'electrician',postino:'mail carrier',tecnico:'technician',inquilino:'tenant'};
 function describe(g){
  if(S.err)return S.err;
- if(S.fog)return'I dati sono vecchi: la nebbia avvisa che la scena è ferma, non tranquilla.';
- if(g.state==='off')return g.auto?'Spento, nessun allarme. Il puntino ambra indica l’avvio automatico: ripartirà al prossimo riavvio dell’host.':'Spento, nessun allarme. Non ha l’avvio automatico: resta spento finché non lo avvii tu.';
- if(g.state==='unk')return'Proxmox non conosce lo stato di questo alloggio in questo momento.';
- if(g.state==='down')return'Buio con avviso rosso sulla porta: era acceso e si è fermato senza un comando di arresto da Proxmox.';
- if(g.state==='paused')return'Luce blu e persone immobili: la VM è in pausa e tiene ancora la sua RAM.';
- const n=need(g.cpu),a=n===1?`C’è solo il ${g.who}: carico minimo.`:n===10?'Folla e luce rossa: CPU al limite.':`${n} persone in casa, ${n<4?'carico leggero':n<6?'carico medio':'carico alto'}.`;
- return a+(g.ram>=90?' Scatoloni col nastro rosso: RAM quasi piena.':g.ram>=70?' Tanti scatoloni: la RAM si sta riempiendo.':' C’è ancora spazio: RAM libera.');
+ if(S.fog)return T('I dati sono vecchi: la nebbia avvisa che la scena è ferma, non tranquilla.','Data is stale: the fog warns that the scene is frozen, not calm.');
+ if(g.state==='off')return g.auto?T('Spento, nessun allarme. Il puntino ambra indica l’avvio automatico: ripartirà al prossimo riavvio dell’host.','Off, no alarm. The amber dot means autostart: it will start again at the next host reboot.'):T('Spento, nessun allarme. Non ha l’avvio automatico: resta spento finché non lo avvii tu.','Off, no alarm. No autostart: it stays off until you start it.');
+ if(g.state==='unk')return T('Proxmox non conosce lo stato di questo alloggio in questo momento.','Proxmox does not know the state of this home right now.');
+ if(g.state==='down')return T('Buio con avviso rosso sulla porta: era acceso e si è fermato senza un comando di arresto da Proxmox.','Dark with a red notice on the door: it was running and stopped without a shutdown command from Proxmox.');
+ if(g.state==='paused')return T('Luce blu e persone immobili: la VM è in pausa e tiene ancora la sua RAM.','Blue light and people frozen: the VM is paused and still holds its RAM.');
+ const n=need(g.cpu),a=n===1?T(`C’è solo il ${g.who}: carico minimo.`,`Only the ${WHO[g.who]||g.who} is in: minimal load.`):n===10?T('Folla e luce rossa: CPU al limite.','Crowd and red light: CPU maxed out.'):`${n} ${T('persone in casa','people at home')}, ${n<4?T('carico leggero','light load'):n<6?T('carico medio','medium load'):T('carico alto','high load')}.`;
+ return a+(g.ram>=90?T(' Scatoloni col nastro rosso: RAM quasi piena.',' Boxes with red tape: RAM almost full.'):g.ram>=70?T(' Tanti scatoloni: la RAM si sta riempiendo.',' Lots of boxes: RAM is filling up.'):T(' C’è ancora spazio: RAM libera.',' Still room: RAM is free.'));
 }
 function ui(){
  $('host').textContent='Condominio '+(HOST.node||'Koi');
- if(!G.length){$('name').textContent=S.err?'Nessun dato':'Mi collego…';$('read').textContent=S.err||'Chiedo a Proxmox l’elenco di LXC e VM.';$('sum').textContent=S.err||'';$('apri').hidden=true;chiudi(true);dirty=true;return}
+ if(!G.length){$('name').textContent=S.err?T('Nessun dato','No data'):T('Mi collego…','Connecting…');$('read').textContent=S.err||T('Chiedo a Proxmox l’elenco di LXC e VM.','Asking Proxmox for the list of LXC and VMs.');$('sum').textContent=S.err||'';$('apri').hidden=true;chiudi(true);dirty=true;return}
  $('apri').hidden=false;
  const g=G[S.sel],on=g.state==='on'&&!S.fog;$('name').textContent=g.name;$('read').textContent=describe(g);$('who').value=S.sel;
  $('state').innerHTML=Object.entries(STATES).filter(([k])=>LIVE||k!=='unk'&&(k!=='paused'||g.type==='VM')).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');$('state').value=g.state;$('state').disabled=S.fog;$('o-state').textContent=STATES[g.state];
- for(const k of['cpu','ram','dl','ul']){$(k).value=g[k];$(k).disabled=!on;$('o-'+k).textContent=k==='cpu'||k==='ram'?Math.round(g[k])+'%'+(k==='ram'&&LIVE?` di ${String(Math.round(g.gb*10)/10).replace('.',',')} GB`:''):speed(g[k])}
+ for(const k of['cpu','ram','dl','ul']){$(k).value=g[k];$(k).disabled=!on;$('o-'+k).textContent=k==='cpu'||k==='ram'?Math.round(g[k])+'%'+(k==='ram'&&LIVE?` ${T('di','of')} ${virgola(Math.round(g.gb*10)/10)} GB`:''):speed(g[k])}
  $('hour').value=S.hour;$('o-hour').textContent=String(Math.floor(S.hour)).padStart(2,'0')+':'+String(S.hour%1*60).padStart(2,'0');
- const p=$('pause');p.setAttribute('aria-pressed',S.paused);p.textContent=S.paused?'Riprendi animazione':'Ferma animazione';
+ const p=$('pause');p.setAttribute('aria-pressed',S.paused);p.textContent=S.paused?T('Riprendi animazione','Resume animation'):T('Ferma animazione','Pause animation');
  for(const b of $('scen').children)b.setAttribute('aria-pressed',b.dataset.s===S.scen);
  const up=G.filter(g=>g.state==='on').length,d=G.filter(g=>g.state==='down').map(g=>g.name),t=totals();
- $('sum').textContent=S.fog?S.err||'Proxmox non risponde':`${up} accesi su ${G.length}, CPU ${Math.round(t.cpu)}%, RAM ${Math.round(t.ram)}%`+(d.length?`. Da controllare: ${d.join(', ')}`:'');
+ $('sum').textContent=S.fog?S.err||T('Proxmox non risponde','Proxmox is not responding'):`${up} ${T('accesi su','running of')} ${G.length}, CPU ${Math.round(t.cpu)}%, RAM ${Math.round(t.ram)}%`+(d.length?T(`. Da controllare: ${d.join(', ')}`,`. Check: ${d.join(', ')}`):'');
  dirty=true;scheda();if(!LIVE)self.claude?.hot?.snapshot(()=>({S:{...S},v:G.map(g=>[g.cpu,g.ram,g.dl,g.ul,g.state])}));
 }
 const load=v=>v.forEach((a,i)=>[G[i].cpu,G[i].ram,G[i].dl,G[i].ul,G[i].state]=a);
@@ -696,10 +719,10 @@ $('view').onclick=e=>{const h=hit(e);if(h>=0)apri(h,e.clientX,e.clientY)};
 /* ---------- Scheda della macchina ---------- */
 const win=$('win'),conf=$('conf');
 let aperto=0,punto={x:0,y:0},anima=false,comandi='',azione=null,attesa=null,nota='';
-const virg=n=>String(Math.round(n*10)/10).replace('.',',');
-const durata=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return!s?'—':d?`${d} g ${h} h`:h?`${h} h ${m} min`:`${m} min`};
-const LOCK={tag:'ha il tag koi-bloccato in Proxmox.',dashboard:'ospita questa dashboard.',config:'è nella lista delle macchine bloccate.'};
-const VERBO={start:'accendere',shutdown:'spegnere',reboot:'riavviare'};
+const virg=n=>virgola(Math.round(n*10)/10);
+const durata=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return!s?'—':d?`${d} ${T('g','d')} ${h} h`:h?`${h} h ${m} min`:`${m} min`};
+const LOCK={tag:T('ha il tag koi-bloccato in Proxmox.','has the koi-bloccato tag in Proxmox.'),dashboard:T('ospita questa dashboard.','hosts this dashboard.'),config:T('è nella lista delle macchine bloccate.','is in the list of locked machines.')};
+const VERBO={start:T('accendere','start'),shutdown:T('spegnere','shut down'),reboot:T('riavviare','restart')};
 const laMacchina=()=>G.findIndex(g=>g.id===aperto);
 const barra=(k,p,testo)=>{const b=$('b-'+k);b.hidden=p===null;b.firstElementChild.style.width=(p||0)+'%';b.className='bar'+(p>=90?' pieno':p>=70?' alto':'');$('t-'+k).textContent=testo};
 // il comando è concluso quando la macchina mostra lo stato atteso
@@ -707,7 +730,7 @@ function controllaAttesa(){
  if(!attesa)return;
  const g=G.find(g=>g.id===attesa.id),s=(Date.now()-attesa.da)/1000;
  if(!g||(attesa.azione==='start'?g.state==='on':attesa.azione==='shutdown'?g.state!=='on':g.state==='on'&&g.up<s+5&&s>3))attesa=null;
- else if(s>120){nota=`${g.name} non ha cambiato stato dopo due minuti: controlla il registro delle attività in Proxmox.`;attesa=null}
+ else if(s>120){nota=T(`${g.name} non ha cambiato stato dopo due minuti: controlla il registro delle attività in Proxmox.`,`${g.name} has not changed state after two minutes: check the task log in Proxmox.`);attesa=null}
 }
 function scheda(){
  if(!win.open)return;
@@ -716,20 +739,20 @@ function scheda(){
  const g=G[i],vecchio=S.fog,busy=attesa?.id===g.id,on=g.state==='on',acceso=on||g.state==='paused';
  $('wtit').textContent=`${g.name} - ${g.type} ${g.id}`;
  $('wled').className='led '+(busy?'busy':vecchio?'':g.state);
- const stato=busy?'IN CORSO…':vecchio?'DATI VECCHI':STATES[g.state].toUpperCase();if($('wstato').textContent!==stato)$('wstato').textContent=stato;
- barra('cpu',on?g.cpu:0,on?`${Math.round(g.cpu)}% di ${g.cores} core`:'0%');
- barra('ram',acceso?g.ram:0,`${virg(acceso?g.gb*g.ram/100:0)} di ${virg(g.gb)} GB`);
- if(g.type==='LXC'&&g.diskMax)barra('disk',clamp(g.disk/g.diskMax*100,0,100),`${virg(g.disk)} di ${virg(g.diskMax)} GB`);
- else barra('disk',null,g.diskMax?`${virg(g.diskMax)} GB assegnati`:'—');
- const perche=g.lock?`Levette bloccate: questa macchina ${LOCK[g.lock]||'è bloccata.'}`:'';
+ const stato=busy?T('IN CORSO…','WORKING…'):vecchio?T('DATI VECCHI','STALE DATA'):STATES[g.state].toUpperCase();if($('wstato').textContent!==stato)$('wstato').textContent=stato;
+ barra('cpu',on?g.cpu:0,on?`${Math.round(g.cpu)}% ${T('di','of')} ${g.cores} ${EN&&g.cores>1?'cores':'core'}`:'0%');
+ barra('ram',acceso?g.ram:0,`${virg(acceso?g.gb*g.ram/100:0)} ${T('di','of')} ${virg(g.gb)} GB`);
+ if(g.type==='LXC'&&g.diskMax)barra('disk',clamp(g.disk/g.diskMax*100,0,100),`${virg(g.disk)} ${T('di','of')} ${virg(g.diskMax)} GB`);
+ else barra('disk',null,g.diskMax?`${virg(g.diskMax)} GB ${T('assegnati','allocated')}`:'—');
+ const perche=g.lock?T(`Levette bloccate: questa macchina ${LOCK[g.lock]||'è bloccata.'}`,`Levers locked: this machine ${LOCK[g.lock]||'is locked.'}`):'';
  $('wlock').hidden=!perche;$('wlocktxt').textContent=perche;
- const fermo=vecchio?'I dati non sono aggiornati: levette ferme.':LIVE&&comandi!=='attivi'?(comandi==='serve-https'?'Le levette funzionano solo via HTTPS o dal computer della dashboard: la password di root non viaggia in chiaro.':'Comandi disattivati. Si abilitano con server.py --comandi nel computer della dashboard.'):g.state==='paused'?'La macchina è in pausa: riprendila da Proxmox.':g.state==='unk'?'Stato sconosciuto: levette ferme.':'';
+ const fermo=vecchio?T('I dati non sono aggiornati: levette ferme.','Data is out of date: levers disabled.'):LIVE&&comandi!=='attivi'?(comandi==='serve-https'?T('Le levette funzionano solo via HTTPS o dal computer della dashboard: la password di root non viaggia in chiaro.','The levers only work over HTTPS or from the dashboard computer: the root password never travels in clear text.'):T('Comandi disattivati. Si abilitano con server.py --comandi nel computer della dashboard.','Controls are disabled. Enable them with server.py --comandi on the dashboard computer.')):g.state==='paused'?T('La macchina è in pausa: riprendila da Proxmox.','The machine is paused: resume it from Proxmox.'):g.state==='unk'?T('Stato sconosciuto: levette ferme.','Unknown state: levers disabled.'):'';
  const testo=perche?'':fermo||nota;if($('wnota').textContent!==testo)$('wnota').textContent=testo;
  const no=!!perche||!!fermo||busy||!!attesa;
- $('lp').setAttribute('aria-checked',acceso);$('lpt').textContent=acceso?'ACCESO':'SPENTO';$('lp').disabled=no;$('lr').disabled=no||!on;
- const righe=[['Numero',g.id],['Tipo',g.type==='VM'?'Macchina virtuale':'Container LXC'],['Nodo',HOST.node],['Core',g.cores],['Download',on?speed(g.dl):'—'],['Upload',on?speed(g.ul):'—'],['Acceso da',acceso?durata(g.up):'—']];
+ $('lp').setAttribute('aria-checked',acceso);$('lpt').textContent=acceso?T('ACCESO','ON'):T('SPENTO','OFF');$('lp').disabled=no;$('lr').disabled=no||!on;
+ const righe=[[T('Numero','Number'),g.id],[T('Tipo','Type'),g.type==='VM'?T('Macchina virtuale','Virtual machine'):T('Container LXC','LXC container')],[T('Nodo','Node'),HOST.node],[T('Core','Cores'),g.cores],['Download',on?speed(g.dl):'—'],['Upload',on?speed(g.ul):'—'],[T('Acceso da','Up for'),acceso?durata(g.up):'—']];
  $('winfo').replaceChildren(...righe.flatMap(([a,b])=>{const t=document.createElement('dt'),d=document.createElement('dd');t.textContent=a;d.textContent=b;return[t,d]}));
- $('wpiede').textContent=LIVE?S.err||'Ogni comando chiede la password di root di Proxmox.':'Dati finti: nessun comando viene inviato.';
+ $('wpiede').textContent=LIVE?S.err||T('Ogni comando chiede la password di root di Proxmox.','Every command asks for the Proxmox root password.'):T('Dati finti: nessun comando viene inviato.','Demo data: no command is sent.');
 }
 // ritratto dal vivo: la stanza ritagliata dalla scena
 function ritratto(){
@@ -760,7 +783,7 @@ win.addEventListener('cancel',e=>{e.preventDefault();chiudi()});
 function chiedi(tipo){
  const g=G[laMacchina()];if(!g)return;
  azione={id:g.id,tipo,nome:g.name};nota='';
- $('ctit').textContent=LIVE?'Password di root':'Conferma';$('cmsg').textContent=`Vuoi ${VERBO[tipo]} ${g.name} (${g.type} ${g.id})?`;
+ $('ctit').textContent=LIVE?T('Password di root','Root password'):T('Conferma','Confirm');$('cmsg').textContent=`${T('Vuoi','Do you want to')} ${VERBO[tipo]} ${g.name} (${g.type} ${g.id})?`;
  for(const id of['cpw','cpw-l'])$(id).hidden=!LIVE;
  for(const id of['ccod','ccod-l'])$(id).hidden=true;
  $('cpw').required=LIVE;$('ccod').required=false;$('cpw').value=$('ccod').value='';$('cerr').textContent='';$('csi').disabled=false;
@@ -785,14 +808,14 @@ $('cform').onsubmit=async e=>{
  $('csi').disabled=true;$('cerr').textContent='';
  const body={id:a.id,azione:a.tipo,password:$('cpw').value};if(!$('ccod').hidden)body.codice=$('ccod').value.trim();
  try{
-  const r=await fetch('/api/comando',{method:'POST',headers:{'Content-Type':'application/json','X-Richiesta':'koi'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});
+  const r=await fetch('/api/comando',{method:'POST',headers:{'Content-Type':'application/json','X-Richiesta':'koi','X-Lingua':LINGUA},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});
   const d=await r.json().catch(()=>({}));
   if(azione!==a||!conf.open)return;
   if(r.ok&&d.ok){conf.close();avviato(a);ui();poll();return}
   if(d.accesso){chiudi(true);poll();return}
   if(d.totp){for(const id of['ccod','ccod-l'])$(id).hidden=false;$('ccod').required=true;$('ccod').focus()}else $('cpw').value='';
-  $('ccod').value='';$('cerr').textContent=d.errore||'Comando non riuscito.';
- }catch{$('cerr').textContent='Il backend non risponde: controlla in Proxmox se il comando è partito.'}
+  $('ccod').value='';$('cerr').textContent=d.errore||T('Comando non riuscito.','Command failed.');
+ }catch{$('cerr').textContent=T('Il backend non risponde: controlla in Proxmox se il comando è partito.','The backend is not responding: check in Proxmox whether the command was sent.')}
  $('csi').disabled=false;
 };
 $('lp').onclick=()=>chiedi(G[laMacchina()]?.state==='off'||G[laMacchina()]?.state==='down'?'start':'shutdown');
@@ -806,7 +829,7 @@ function showNodes(list,current){
  const sig=JSON.stringify([list,current]);if(box.dataset.sig===sig)return;box.dataset.sig=sig;
  const focus=document.activeElement?.parentNode===box?document.activeElement.dataset.n:null;
  box.replaceChildren(...list.map(n=>{const b=document.createElement('button');b.type='button';b.dataset.n=n.name;
-  b.setAttribute('aria-pressed',n.name===current);b.textContent=n.name+(!n.online?' (spento)':n.down?` (${n.down} ${n.down===1?'caduto':'caduti'})`:'');return b}));
+  b.setAttribute('aria-pressed',n.name===current);b.textContent=n.name+(!n.online?T(' (spento)',' (off)'):n.down?` (${n.down} ${T(n.down===1?'caduto':'caduti','crashed')})`:'');return b}));
  if(focus)[...box.children].find(b=>b.dataset.n===focus)?.focus();
 }
 $('nodes').onclick=e=>{
@@ -814,16 +837,16 @@ $('nodes').onclick=e=>{
  nodeSel=n;try{localStorage.setItem('koi-nodo',n)}catch{}
  for(const b of $('nodes').children)b.setAttribute('aria-pressed',b.dataset.n===n);
  // scena vuota finché non arrivano i dati del nodo scelto: niente macchine di un altro
- G.length=0;fish=[];shape='';S.sel=0;hover=-1;S.fog=false;S.err='';Object.assign(HOST,{node:n,up:0,cpu:0,mem:0,disk:0});$('note').textContent=`Leggo i dati di ${n}…`;build();listWho();ui();poll();
+ G.length=0;fish=[];shape='';S.sel=0;hover=-1;S.fog=false;S.err='';Object.assign(HOST,{node:n,up:0,cpu:0,mem:0,disk:0});$('note').textContent=T(`Leggo i dati di ${n}…`,`Reading data from ${n}…`);build();listWho();ui();poll();
 };
 function apply(d){
  const h=d.host;Object.assign(HOST,{node:h.node,up:h.uptime,cores:h.cores,cpu:h.cpu,mem:h.ram,disk:h.disk});
  const k=h.node+':'+d.guests.map(g=>g.type+g.id+g.name).join('|'),ids=new Map(G.map(g=>[g.id,g])),same=k===shape&&G.length;
  if(same)for(const n of d.guests)Object.assign(ids.get(n.id),n);
  else{const old=G[S.sel]?.id;shape=k;G.length=0;d.guests.forEach((n,i)=>{const q=KOI[i%KOI.length];G.push({...n,col:q[0],alt:q[1],spot:q[2],...furnish(n.name)})});S.sel=Math.max(0,G.findIndex(g=>g.id===old));hover=-1;build();listWho()}
- $('view').setAttribute('aria-label',`Palazzo di ${h.node} con ${d.guests.length} alloggi e uno stagno di carpe. I valori sono nel pannello.`);
- S.fog=false;S.err=d.guests.length?'':'Proxmox risponde, ma il token non vede LXC o VM su '+h.node+'.';
- $('note').textContent=`Dati reali di ${h.node}, letti alle ${new Date().toLocaleTimeString('it-IT')}. Traffico totale di LXC e VM.`+(h.diskName?` Dischi: lo spazio più pieno è ${h.diskName}.`:'')+(h.nodes>1&&(d.nodes||[]).length<2?` Il cluster ha ${h.nodes} nodi: la configurazione ne mostra uno.`:'');
+ $('view').setAttribute('aria-label',T(`Palazzo di ${h.node} con ${d.guests.length} alloggi e uno stagno di carpe. I valori sono nel pannello.`,`${h.node} building with ${d.guests.length} homes and a koi pond. The values are in the panel.`));
+ S.fog=false;S.err=d.guests.length?'':T('Proxmox risponde, ma il token non vede LXC o VM su ','Proxmox responds, but the token sees no LXC or VM on ')+h.node+'.';
+ $('note').textContent=T(`Dati reali di ${h.node}, letti alle ${new Date().toLocaleTimeString('it-IT')}. Traffico totale di LXC e VM.`,`Live data from ${h.node}, read at ${new Date().toLocaleTimeString(T('it-IT','en-GB'))}. Total traffic of LXC and VMs.`)+(h.diskName?T(` Dischi: lo spazio più pieno è ${h.diskName}.`,` Disks: the fullest storage is ${h.diskName}.`):'')+(h.nodes>1&&(d.nodes||[]).length<2?T(` Il cluster ha ${h.nodes} nodi: la configurazione ne mostra uno.`,` The cluster has ${h.nodes} nodes: the configuration shows one.`):'');
 }
 /* ---------- Accesso ---------- */
 const login=document.getElementById('login');
@@ -832,7 +855,7 @@ function mostraLogin(d){
  login.hidden=false;
  const totp=!!d?.totp,lab=document.getElementById('login-totp-label'),cod=document.getElementById('login-codice');
  lab.hidden=!totp;cod.hidden=!totp;cod.required=totp;
- document.getElementById('login-err').textContent=d?.bloccato?'Troppi tentativi: riprova tra qualche minuto.':'';
+ document.getElementById('login-err').textContent=d?.bloccato?T('Troppi tentativi: riprova tra qualche minuto.','Too many attempts: try again in a few minutes.'):'';
  setTimeout(()=>document.getElementById('login-password').focus(),0);
 }
 document.getElementById('login-form').onsubmit=async e=>{
@@ -840,22 +863,22 @@ document.getElementById('login-form').onsubmit=async e=>{
  const cod=document.getElementById('login-codice'),body={password:document.getElementById('login-password').value};
  if(!cod.hidden)body.codice=cod.value.trim();
  try{
-  const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Richiesta':'koi'},body:JSON.stringify(body)});
+  const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Richiesta':'koi','X-Lingua':LINGUA},body:JSON.stringify(body)});
   const d=await r.json().catch(()=>({}));
   if(r.ok&&d.ok){login.hidden=true;document.getElementById('login-password').value='';cod.value='';S.err='';poll();return}
   if(d.totp){document.getElementById('login-totp-label').hidden=false;cod.hidden=false;cod.required=true}
-  err.textContent=d.errore||'Accesso non riuscito.';
- }catch{err.textContent='Il backend non risponde.'}
+  err.textContent=d.errore||T('Accesso non riuscito.','Login failed.');
+ }catch{err.textContent=T('Il backend non risponde.','The backend is not responding.')}
 };
 document.getElementById('esci').onclick=async()=>{
- try{await fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','X-Richiesta':'koi'},body:'{}'})}catch{}
+ try{await fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','X-Richiesta':'koi','X-Lingua':LINGUA},body:'{}'})}catch{}
  location.reload();
 };
 async function poll(){
  // un solo giro alla volta: la risposta di una lettura superata (cambio nodo) si scarta
  clearTimeout(timer);const mio=++turno;
  try{
-  const r=await fetch('/api/state'+(nodeSel?'?nodo='+encodeURIComponent(nodeSel):''),{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  const r=await fetch('/api/state'+(nodeSel?'?nodo='+encodeURIComponent(nodeSel):''),{cache:'no-store',headers:{'X-Lingua':LINGUA},signal:AbortSignal.timeout(20000)});
   if(mio!==turno)return;
   if(r.status===401){let d={};try{d=await r.json()}catch{}ui();mostraLogin(d);return}
   if(r.headers.get('X-Condominio-Accesso')==='1')document.getElementById('esci').hidden=false;
@@ -863,7 +886,7 @@ async function poll(){
   const d=await r.json();if(mio!==turno)return;
   if(d.nodes)showNodes(d.nodes,d.node||d.host?.node);
   if(d.ok)apply(d);else{if(d.node)HOST.node=d.node;S.err=d.error;S.fog=true}
- }catch{if(mio!==turno)return;S.err='Il backend non risponde: controlla che sia in funzione.';S.fog=true}
+ }catch{if(mio!==turno)return;S.err=T('Il backend non risponde: controlla che sia in funzione.','The backend is not responding: check that it is running.');S.fog=true}
  const n=new Date();S.hour=Math.floor((n.getHours()+n.getMinutes()/60)*4)/4;ui();timer=setTimeout(poll,5000);
 }
 if(LIVE){HOST.node='';HOST.up=0;HOST.disk=0;start();poll()}

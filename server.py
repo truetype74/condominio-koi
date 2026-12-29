@@ -32,19 +32,57 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 
 
+class Msg(str):
+    """Messaggio italiano che porta con sé la versione inglese."""
+
+
+def M(it, en):
+    m = Msg(it)
+    m.en = en
+    return m
+
+
+def testo(m, lingua):
+    return m.en if lingua == "en" and isinstance(m, Msg) else str(m)
+
+
+def traduci(d, lingua):
+    return {k: testo(v, lingua) if isinstance(v, Msg) else v for k, v in d.items()}
+
+
+def lingua_scelta(cfg=None):
+    """KOI_LANG, poi `lingua` in configurazione, poi la lingua del sistema (italiano se non è impostata)."""
+    for v in (os.environ.get("KOI_LANG"), (cfg or {}).get("lingua")):
+        if v in ("it", "en"):
+            return v
+    v = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
+    return "it" if v.split(".")[0] in ("", "C", "POSIX") or v.startswith("it") else "en"
+
+
+LINGUA = lingua_scelta()  # riga di comando e log; le risposte HTTP seguono la richiesta
+
+
+def L(it, en):
+    return en if LINGUA == "en" else it
+
+
 class Errore(Exception):
     """Errore con un messaggio adatto alla pagina."""
+
+    @property
+    def msg(self):
+        return self.args[0]
 
 
 class Pve:
     def __init__(self, cfg):
         u = urlsplit(cfg["url"])
         if u.scheme != "https":
-            raise SystemExit("L'indirizzo di Proxmox deve essere https.")
+            raise SystemExit(M("L'indirizzo di Proxmox deve essere https.", "The Proxmox address must be https."))
         self.host, self.porta = u.hostname, u.port or 8006
         self.impronta = cfg["impronta"].replace(":", "").strip().lower()
         if len(self.impronta) != 64:
-            raise SystemExit("Manca l'impronta SHA-256 del certificato di Proxmox.")
+            raise SystemExit(M("Manca l'impronta SHA-256 del certificato di Proxmox.", "The SHA-256 fingerprint of the Proxmox certificate is missing."))
         self.auth = "PVEAPIToken=" + cfg["token"]
 
     def _richiesta(self, metodo, percorso, intestazioni, corpo=None, attesa=6):
@@ -57,12 +95,12 @@ class Pve:
             c.connect()
             vista = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest()
             if not hmac.compare_digest(vista, self.impronta):
-                raise Errore("Il certificato di Proxmox è cambiato: non invio credenziali. Se lo hai rinnovato tu, aggiorna l'impronta.")
+                raise Errore(M("Il certificato di Proxmox è cambiato: non invio credenziali. Se lo hai rinnovato tu, aggiorna l'impronta.", "The Proxmox certificate has changed: no credentials sent. If you renewed it yourself, update the fingerprint."))
             c.request(metodo, "/api2/json" + percorso, body=corpo, headers=intestazioni)
             r = c.getresponse()
             return r.status, r.reason, r.read()
         except (OSError, http.client.HTTPException):
-            raise Errore("Proxmox non è raggiungibile.") from None
+            raise Errore(M("Proxmox non è raggiungibile.", "Proxmox is unreachable.")) from None
         finally:
             c.close()
 
@@ -70,11 +108,11 @@ class Pve:
         """Con il token solo GET."""
         stato, _, corpo = self._richiesta("GET", percorso, {"Authorization": self.auth})
         if stato == 401:
-            raise Errore("Proxmox ha rifiutato il token (401). Controlla ID e segreto.")
+            raise Errore(M("Proxmox ha rifiutato il token (401). Controlla ID e segreto.", "Proxmox rejected the token (401). Check its ID and secret."))
         if stato == 403:
-            raise Errore("Al token manca un permesso di lettura (403).")
+            raise Errore(M("Al token manca un permesso di lettura (403).", "The token is missing a read permission (403)."))
         if stato != 200:
-            raise Errore(f"Proxmox ha risposto con errore {stato}.")
+            raise Errore(M(f"Proxmox ha risposto con errore {stato}.", f"Proxmox answered with error {stato}."))
         return json.loads(corpo)["data"]
 
     def post(self, percorso, campi=None, ticket="", csrf=""):
@@ -92,7 +130,7 @@ class Pve:
 
 
 TAG_BLOCCO = "koi-bloccato"
-AZIONI = {"start": "accensione", "shutdown": "spegnimento", "reboot": "riavvio"}
+AZIONI = {"start": M("accensione", "power on"), "shutdown": M("spegnimento", "shutdown"), "reboot": M("riavvio", "restart")}
 
 
 def numeri(valori):
@@ -122,10 +160,10 @@ class Lettore:
         # Il token deve poter solo leggere: tutti i privilegi di PVEAuditor finiscono in .Audit
         nomi = sorted({p for v in (self.get("/access/permissions") or {}).values() for p in v})
         if not nomi:
-            raise Errore("Il token non ha permessi. In Proxmox assegna il ruolo PVEAuditor sul percorso / al token e al suo utente.")
+            raise Errore(M("Il token non ha permessi. In Proxmox assegna il ruolo PVEAuditor sul percorso / al token e al suo utente.", "The token has no permissions. In Proxmox give the PVEAuditor role on path / to the token and to its user."))
         troppi = [n for n in nomi if not n.endswith(".Audit")]
         if troppi:
-            raise Errore(f"Il token può fare più che leggere ({', '.join(troppi[:3])}). Usane uno con il solo ruolo PVEAuditor.")
+            raise Errore(M(f"Il token può fare più che leggere ({', '.join(troppi[:3])}). Usane uno con il solo ruolo PVEAuditor.", f"The token can do more than read ({', '.join(troppi[:3])}). Use one with only the PVEAuditor role."))
         self.permessi_ok = True
 
     def velocita(self, k, giu, su, ora):
@@ -218,7 +256,7 @@ class Lettore:
         self.nomi_nodi = set() if self.fisso else {n["node"] for n in nodi}
         nodo = richiesto if richiesto in self.nomi_nodi else self.scegli_nodo(nodi)
         if not nodo:
-            raise Errore("Il token non vede nessun nodo acceso.")
+            raise Errore(M("Il token non vede nessun nodo acceso.", "The token sees no node that is powered on."))
         tutti = sorted((o for o in tutto if o["type"] in ("lxc", "qemu") and not o.get("template")), key=lambda o: o["vmid"])
         ospiti = [o for o in tutti if o.get("node") == nodo]
         # le cadute si seguono anche sui nodi che nessuno sta guardando
@@ -235,7 +273,7 @@ class Lettore:
             st = self.get(f"/nodes/{nodo}/status")
         except Errore as e:
             spento = any(n["node"] == nodo and n.get("status") != "online" for n in nodi)
-            errore = Errore(f"Il nodo {nodo} è spento o non raggiungibile." if spento else str(e))
+            errore = Errore(M(f"Il nodo {nodo} è spento o non raggiungibile.", f"Node {nodo} is off or unreachable.") if spento else e.msg)
             errore.extra = scelta
             raise errore from None
         pausa = set()
@@ -454,18 +492,18 @@ class Comandi:
     def esegui(self, ip, vmid, azione, password, codice=""):
         """Restituisce (stato HTTP, risposta) e scrive nel log chi ha chiesto cosa, senza segreti."""
         if not self.attivi:
-            return 403, {"ok": False, "errore": "I comandi sono disattivati in configurazione."}
+            return 403, {"ok": False, "errore": M("I comandi sono disattivati in configurazione.", "Controls are disabled in the configuration.")}
         if azione not in AZIONI or not isinstance(vmid, int) or not isinstance(password, str) or not password:
-            return 400, {"ok": False, "errore": "Richiesta non valida."}
+            return 400, {"ok": False, "errore": M("Richiesta non valida.", "Invalid request.")}
         with self._blocco:
             v = self.falliti.get(ip)
             if v and v["fino"] > self._ora():
-                return 429, {"ok": False, "errore": "Troppi tentativi. Riprova più tardi."}
+                return 429, {"ok": False, "errore": M("Troppi tentativi. Riprova più tardi.", "Too many attempts. Try again later.")}
         try:
             stato, risposta, nome = self._esegui(ip, vmid, azione, password, str(codice or "").strip())
         except Errore as e:
-            stato, risposta, nome = 502, {"ok": False, "errore": str(e)}, ""
-        print(f"comando: {AZIONI[azione]} di {vmid} {nome!r} da {ip!r}: {'inviato' if risposta['ok'] else risposta['errore']!r}", flush=True)
+            stato, risposta, nome = 502, {"ok": False, "errore": e.msg}, ""
+        print(f"{L('comando', 'command')}: {testo(AZIONI[azione], LINGUA)} {L('di', 'of')} {vmid} {nome!r} {L('da', 'from')} {ip!r}: {L('inviato', 'sent') if risposta['ok'] else testo(risposta['errore'], LINGUA)!r}", flush=True)
         return stato, risposta
 
     def _fallito(self, ip):
@@ -480,13 +518,13 @@ class Comandi:
         stato, _, dati = self.pve.post("/access/ticket", campi)
         if stato == 200 and dati and dati.get("NeedTFA"):
             if not re.fullmatch(r"[0-9]{6}", codice):
-                return None, (401, {"ok": False, "totp": True, "errore": "Root usa la verifica in due passaggi: scrivi il codice a 6 cifre."})
+                return None, (401, {"ok": False, "totp": True, "errore": M("Root usa la verifica in due passaggi: scrivi il codice a 6 cifre.", "Root uses two-factor authentication: enter the 6-digit code.")})
             stato, _, dati = self.pve.post("/access/ticket", {"username": "root@pam", "password": "totp:" + codice, "tfa-challenge": dati["ticket"]})
         if stato == 401:
             self._fallito(ip)
-            return None, (401, {"ok": False, "errore": "Password di root o codice non validi."})
+            return None, (401, {"ok": False, "errore": M("Password di root o codice non validi.", "Wrong root password or code.")})
         if stato != 200 or not dati or not dati.get("ticket") or dati.get("NeedTFA"):
-            raise Errore(f"Proxmox non ha concesso l'accesso (errore {stato}).")
+            raise Errore(M(f"Proxmox non ha concesso l'accesso (errore {stato}).", f"Proxmox did not grant access (error {stato})."))
         with self._blocco:
             self.falliti.pop(ip, None)
         return dati, None
@@ -496,19 +534,19 @@ class Comandi:
         o = next((o for o in self.pve.get("/cluster/resources") or []
                   if o.get("type") in ("lxc", "qemu") and o.get("vmid") == vmid and not o.get("template")), None)
         if not o or (self.nodo and o.get("node") != self.nodo):
-            return 404, {"ok": False, "errore": "Macchina non trovata."}, ""
+            return 404, {"ok": False, "errore": M("Macchina non trovata.", "Machine not found.")}, ""
         nome = str(o.get("name") or vmid)
         if blocco_di(o, self.bloccati, self.proprio):
-            return 403, {"ok": False, "errore": "Questa macchina ha le levette bloccate."}, nome
+            return 403, {"ok": False, "errore": M("Questa macchina ha le levette bloccate.", "The levers of this machine are locked.")}, nome
         if o.get("status") != ("stopped" if azione == "start" else "running"):
-            return 409, {"ok": False, "errore": "La macchina non è nello stato giusto per questo comando."}, nome
+            return 409, {"ok": False, "errore": M("La macchina non è nello stato giusto per questo comando.", "The machine is not in the right state for this command.")}, nome
         dati, rifiuto = self._ticket(ip, password, codice)
         if rifiuto:
             return rifiuto[0], rifiuto[1], nome
         stato, motivo, _ = self.pve.post(f"/nodes/{o['node']}/{o['type']}/{vmid}/status/{azione}",
                                          ticket=dati["ticket"], csrf=dati.get("CSRFPreventionToken", ""))
         if stato != 200:
-            return 502, {"ok": False, "errore": f"Proxmox ha rifiutato il comando: {str(motivo)[:200] or stato}"}, nome
+            return 502, {"ok": False, "errore": M(f"Proxmox ha rifiutato il comando: {str(motivo)[:200] or stato}", f"Proxmox rejected the command: {str(motivo)[:200] or stato}")}, nome
         return 200, {"ok": True}, nome
 
 
@@ -523,24 +561,24 @@ class Memoria:
         with self.blocco:
             self.letture.clear()
 
-    def json(self, nodo=""):
+    def json(self, nodo="", lingua="it"):
         with self.blocco:
             if nodo and not self.lettore.nomi_nodi:
                 self._leggi("")
             # solo nomi di nodi veri: un indirizzo inventato non deve creare nuove letture
-            return self._leggi(nodo if nodo in self.lettore.nomi_nodi else "")
+            return self._leggi(nodo if nodo in self.lettore.nomi_nodi else "")[lingua]
 
     def _leggi(self, nodo):
-        t, dati = self.letture.get(nodo, (-99.0, b""))
+        t, dati = self.letture.get(nodo, (-99.0, None))
         if time.monotonic() - t >= 4:
             try:
                 d = self.lettore.leggi(richiesto=nodo)
             except Errore as e:
-                d = {**getattr(e, "extra", {}), "ok": False, "error": str(e)}
+                d = {**getattr(e, "extra", {}), "ok": False, "error": e.msg}
             except Exception as e:  # risposta inattesa: la pagina mostra la nebbia, il dettaglio va nel log
                 print("errore:", repr(e), file=sys.stderr, flush=True)
-                d = {"ok": False, "error": "Risposta di Proxmox non riconosciuta."}
-            dati = json.dumps(d, ensure_ascii=False).encode()
+                d = {"ok": False, "error": M("Risposta di Proxmox non riconosciuta.", "Unrecognised answer from Proxmox.")}
+            dati = {l: json.dumps(traduci(d, l), ensure_ascii=False).encode() for l in ("it", "en")}
             self.letture[nodo] = (time.monotonic(), dati)
         return dati
 
@@ -561,6 +599,10 @@ def host_ammesso(valore, nomi):
 def gestore(memoria, nomi, accesso=None, comandi=None):
     class H(BaseHTTPRequestHandler):
         timeout = 15
+
+        def _lingua(self):
+            # chi usa l'API senza intestazione riceve l'italiano, come prima
+            return "en" if self.headers.get("X-Lingua") == "en" else "it"
 
         def _ip(self):
             if accesso and accesso.fidati_proxy:
@@ -595,7 +637,7 @@ def gestore(memoria, nomi, accesso=None, comandi=None):
             return testa + ("; Secure" if self._https() else "")
 
         def _json(self, codice, dati, extra=None):
-            corpo = json.dumps(dati, ensure_ascii=False).encode("utf-8")
+            corpo = json.dumps(traduci(dati, self._lingua()), ensure_ascii=False).encode("utf-8")
             return self.rispondi(codice, "application/json", corpo, extra)
 
         def _host_ok(self):
@@ -620,8 +662,8 @@ def gestore(memoria, nomi, accesso=None, comandi=None):
                     if not valido:
                         return self._json(401, {"ok": False, "accesso": True, "totp": accesso.ha_totp},
                                           {"X-Condominio-Accesso": "1"})
-                    return self.rispondi(200, "application/json", memoria.json(nodo), {"X-Condominio-Accesso": "1", **self._comandi()})
-                return self.rispondi(200, "application/json", memoria.json(nodo), self._comandi())
+                    return self.rispondi(200, "application/json", memoria.json(nodo, self._lingua()), {"X-Condominio-Accesso": "1", **self._comandi()})
+                return self.rispondi(200, "application/json", memoria.json(nodo, self._lingua()), self._comandi())
             self.rispondi(404, "text/plain", b"")
 
         def do_HEAD(self):
@@ -637,28 +679,28 @@ def gestore(memoria, nomi, accesso=None, comandi=None):
                 return self.rispondi(404, "text/plain", b"")
             # intestazione non inviabile da un altro sito senza il suo consenso (CORS)
             if self.headers.get("X-Richiesta") != "koi":
-                return self._json(403, {"ok": False, "errore": "Richiesta non valida."})
+                return self._json(403, {"ok": False, "errore": M("Richiesta non valida.", "Invalid request.")})
             if p == "/api/logout":
                 accesso.esci(self._cookie_sessione())
                 return self._json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
             if p == "/api/comando":
                 # il token API dà solo lettura: per comandare serve la sessione della pagina
                 if protetto and not accesso.sessione_valida(self._cookie_sessione()):
-                    return self._json(401, {"ok": False, "accesso": True, "errore": "Accedi di nuovo alla dashboard."})
+                    return self._json(401, {"ok": False, "accesso": True, "errore": M("Accedi di nuovo alla dashboard.", "Log in to the dashboard again.")})
                 if not self._canale_sicuro():
-                    return self._json(403, {"ok": False, "errore": "La password di root viaggia solo su HTTPS o dal computer stesso."})
+                    return self._json(403, {"ok": False, "errore": M("La password di root viaggia solo su HTTPS o dal computer stesso.", "The root password only travels over HTTPS or from the computer itself.")})
             try:
                 lunghezza = int(self.headers.get("Content-Length") or "0")
             except ValueError:
                 lunghezza = -1
             if lunghezza < 0 or lunghezza > 4096:
-                return self._json(413, {"ok": False, "errore": "Richiesta troppo grande."})
+                return self._json(413, {"ok": False, "errore": M("Richiesta troppo grande.", "Request too large.")})
             try:
                 dati = json.loads(self.rfile.read(lunghezza).decode("utf-8"))
                 if not isinstance(dati, dict):
                     raise ValueError
             except (ValueError, UnicodeDecodeError):
-                return self._json(400, {"ok": False, "errore": "Richiesta non valida."})
+                return self._json(400, {"ok": False, "errore": M("Richiesta non valida.", "Invalid request.")})
             if p == "/api/comando":
                 stato, risposta = comandi.esegui(self._ip(), dati.get("id"), str(dati.get("azione")), dati.get("password"), dati.get("codice"))
                 if risposta["ok"]:
@@ -669,9 +711,9 @@ def gestore(memoria, nomi, accesso=None, comandi=None):
                 return self._json(200, {"ok": True}, {"Set-Cookie": self._cookie(token, accesso.sessione)})
             if esito == "bloccato":
                 return self._json(429, {"ok": False, "bloccato": True,
-                                        "errore": "Troppi tentativi. Riprova più tardi."},
+                                        "errore": M("Troppi tentativi. Riprova più tardi.", "Too many attempts. Try again later.")},
                                   {"Retry-After": str(int(accesso.blocco))})
-            return self._json(401, {"ok": False, "errore": "Password o codice non validi.",
+            return self._json(401, {"ok": False, "errore": M("Password o codice non validi.", "Wrong password or code."),
                                    "totp": accesso.ha_totp})
 
         def rispondi(self, codice, tipo, corpo, extra=None):
@@ -736,16 +778,16 @@ def scrivi_config(percorso, cfg):
 def _chiedi(domanda, predefinito=None):
     """Domanda sì/no. predefinito=True/False sceglie cosa succede con Invio."""
     if predefinito is True:
-        suffisso = "[S/n]"
+        suffisso = L("[S/n]", "[Y/n]")
     elif predefinito is False:
-        suffisso = "[s/N]"
+        suffisso = L("[s/N]", "[y/N]")
     else:
-        suffisso = "[s/n]"
+        suffisso = L("[s/n]", "[y/n]")
     try:
         r = input(f"{domanda} {suffisso} ").strip().lower()
     except (EOFError, KeyboardInterrupt):
         print()
-        raise SystemExit("Configurazione annullata.")
+        raise SystemExit(L("Configurazione annullata.", "Setup cancelled."))
     if not r:
         return bool(predefinito)
     return r in ("s", "si", "sì", "y", "yes")
@@ -756,7 +798,7 @@ def _testo(domanda, predefinito=""):
         r = input(f"{domanda}" + (f" [{predefinito}]" if predefinito else "") + ": ").strip()
     except (EOFError, KeyboardInterrupt):
         print()
-        raise SystemExit("Configurazione annullata.")
+        raise SystemExit(L("Configurazione annullata.", "Setup cancelled."))
     return r or predefinito
 
 
@@ -769,24 +811,24 @@ def impronta_certificato(host, porta):
             with ctx.wrap_socket(grezzo, server_hostname=host) as tls:
                 impronta = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest().upper()
     except OSError as e:
-        raise Errore(f"Non riesco a contattare {host}:{porta} ({e}).") from None
+        raise Errore(M(f"Non riesco a contattare {host}:{porta} ({e}).", f"Cannot reach {host}:{porta} ({e}).")) from None
     return ":".join(impronta[i:i + 2] for i in range(0, len(impronta), 2))
 
 
 def _nuova_password():
     while True:
         try:
-            prima = getpass.getpass("Nuova password (almeno 8 caratteri): ")
+            prima = getpass.getpass(L("Nuova password (almeno 8 caratteri): ", "New password (at least 8 characters): "))
             if len(prima) < 8:
-                print("Troppo corta.")
+                print(L("Troppo corta.", "Too short."))
                 continue
-            if prima != getpass.getpass("Ripeti la password: "):
-                print("Le password non coincidono.")
+            if prima != getpass.getpass(L("Ripeti la password: ", "Repeat the password: ")):
+                print(L("Le password non coincidono.", "The passwords do not match."))
                 continue
             return prima
         except (EOFError, KeyboardInterrupt):
             print()
-            raise SystemExit("Configurazione annullata.")
+            raise SystemExit(L("Configurazione annullata.", "Setup cancelled."))
 
 
 
@@ -811,7 +853,7 @@ def _chiedi_host(domanda):
         nome = _testo(domanda).strip().lower()
         if re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", nome) and ".." not in nome:
             return nome
-        print("Nome non valido: usa solo lettere, cifre, punti e trattini.")
+        print(L("Nome non valido: usa solo lettere, cifre, punti e trattini.", "Invalid name: use only letters, digits, dots and hyphens."))
 
 
 def testo_caddyfile(cfg):
@@ -833,58 +875,58 @@ def _guida_accesso(cfg, scelta, tailscale_ok=True):
     ascolto = cfg.get("ascolto", "locale")
     porta = cfg.get("porta", 8787)
     if scelta == "3":
-        print("\nProssimi passi (Caddy/HTTPS sulla stessa macchina):")
+        print(L("\nProssimi passi (Caddy/HTTPS sulla stessa macchina):", "\nNext steps (Caddy/HTTPS on this machine):"))
         print(testo_caddyfile(cfg), end="")
-        print(f"  - Il backend ascolta solo su 127.0.0.1:{porta}; Caddy deve girare sulla stessa macchina.")
-        print("  - Porte 80/443 raggiungibili da internet e DNS del dominio verso questo IP; Caddy emette l'HTTPS.")
-        print("  - Se Caddy gira in Docker, un container in rete bridge non vede 127.0.0.1: usa network_mode: host.")
-        print("  - Non aprire 8787 né la 8006 di Proxmox e non inoltrare il token Proxmox.")
+        print(L(f"  - Il backend ascolta solo su 127.0.0.1:{porta}; Caddy deve girare sulla stessa macchina.", f"  - The backend listens only on 127.0.0.1:{porta}; Caddy must run on this machine."))
+        print(L("  - Porte 80/443 raggiungibili da internet e DNS del dominio verso questo IP; Caddy emette l'HTTPS.", "  - Ports 80/443 reachable from the internet and the domain's DNS pointing to this IP; Caddy issues HTTPS."))
+        print(L("  - Se Caddy gira in Docker, un container in rete bridge non vede 127.0.0.1: usa network_mode: host.", "  - If Caddy runs in Docker, a bridge container cannot see 127.0.0.1: use network_mode: host."))
+        print(L("  - Non aprire 8787 né la 8006 di Proxmox e non inoltrare il token Proxmox.", "  - Do not open 8787 or Proxmox's 8006 and do not forward the Proxmox token."))
     elif scelta == "4":
-        print("\nProssimi passi (Caddy su un altro server via ZeroTier):")
+        print(L("\nProssimi passi (Caddy su un altro server via ZeroTier):", "\nNext steps (Caddy on another server via ZeroTier):"))
         print(testo_caddyfile(cfg), end="")
-        print("  - Installa ZeroTier su backend e server Caddy, esegui `zerotier-cli join ID_RETE` e autorizza i nodi (es. in ztncui).")
-        print(f"  - Il backend ascolta solo su {ascolto}: verifica dal server Caddy")
-        print(f"      curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state   # deve dare 401")
-        print("  - Se Caddy è in Docker e non raggiunge l'IP ZeroTier, usa network_mode: host.")
-        print("  - Su Linux, se il backend parte prima di ZeroTier, crea un drop-in systemd con After=zerotier-one.service.")
-        print("  - Non aprire 8787 né la 8006: il traffico passa dentro ZeroTier; limitabile con le flow rules.")
+        print(L("  - Installa ZeroTier su backend e server Caddy, esegui `zerotier-cli join ID_RETE` e autorizza i nodi (es. in ztncui).", "  - Install ZeroTier on the backend and on the Caddy server, run `zerotier-cli join NETWORK_ID` and authorise the nodes (e.g. in ztncui)."))
+        print(L(f"  - Il backend ascolta solo su {ascolto}: verifica dal server Caddy", f"  - The backend listens only on {ascolto}: check from the Caddy server"))
+        print(L(f"      curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state   # deve dare 401", f"      curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state   # must return 401"))
+        print(L("  - Se Caddy è in Docker e non raggiunge l'IP ZeroTier, usa network_mode: host.", "  - If Caddy is in Docker and cannot reach the ZeroTier IP, use network_mode: host."))
+        print(L("  - Su Linux, se il backend parte prima di ZeroTier, crea un drop-in systemd con After=zerotier-one.service.", "  - On Linux, if the backend starts before ZeroTier, add a systemd drop-in with After=zerotier-one.service."))
+        print(L("  - Non aprire 8787 né la 8006: il traffico passa dentro ZeroTier; limitabile con le flow rules.", "  - Do not open 8787 or 8006: traffic goes inside ZeroTier; you can restrict it with flow rules."))
     elif scelta == "5":
         if not tailscale_ok:
-            print("\nAvviso: il comando `tailscale` non risulta installato su questa macchina: installalo e avvia `tailscale up`.")
-        print("\nProssimi passi (Caddy su un altro server via Tailscale):")
+            print(L("\nAvviso: il comando `tailscale` non risulta installato su questa macchina: installalo e avvia `tailscale up`.", "\nWarning: the `tailscale` command is not installed on this machine: install it and run `tailscale up`."))
+        print(L("\nProssimi passi (Caddy su un altro server via Tailscale):", "\nNext steps (Caddy on another server via Tailscale):"))
         print(testo_caddyfile(cfg), end="")
-        print("  - Installa Tailscale su backend e server Caddy, accedi allo stesso tailnet; sul backend `tailscale ip -4` deve dare l'IP configurato.")
-        print(f"  - Verifica dal server Caddy: curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state (deve dare 401).")
-        print("  - Se Caddy è in Docker e non raggiunge l'IP Tailscale, usa network_mode: host.")
-        print("  - Non aprire 8787 né la 8006: il traffico passa dentro Tailscale; limita le ACL alla porta 8787.")
+        print(L("  - Installa Tailscale su backend e server Caddy, accedi allo stesso tailnet; sul backend `tailscale ip -4` deve dare l'IP configurato.", "  - Install Tailscale on the backend and on the Caddy server, join the same tailnet; on the backend `tailscale ip -4` must show the configured IP."))
+        print(L(f"  - Verifica dal server Caddy: curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state (deve dare 401).", f"  - Check from the Caddy server: curl -sS -m 5 -o /dev/null -w '%{{http_code}}\\n' http://{ascolto}:{porta}/api/state (must return 401)."))
+        print(L("  - Se Caddy è in Docker e non raggiunge l'IP Tailscale, usa network_mode: host.", "  - If Caddy is in Docker and cannot reach the Tailscale IP, use network_mode: host."))
+        print(L("  - Non aprire 8787 né la 8006: il traffico passa dentro Tailscale; limita le ACL alla porta 8787.", "  - Do not open 8787 or 8006: traffic goes inside Tailscale; restrict the ACLs to port 8787."))
     elif scelta == "6":
         if not tailscale_ok:
-            print("\nAvviso: il comando `tailscale` non risulta installato su questa macchina: installalo e avvia `tailscale up`.")
-        print("\nProssimi passi (Tailscale Serve sulla stessa macchina):")
-        print(f"  - Installa/avvia Tailscale su questa macchina (`tailscale up`) e accedi al tuo tailnet.")
-        print(f"  - Esponi il backend locale: tailscale serve --bg {porta}")
-        print("  - `tailscale serve status` mostra l'URL HTTPS: il suo nome host deve essere esattamente")
-        print(f"    {dominio} (altrimenti correggi `nomi` in configurazione o usa quel nome).")
-        print(f"  - Il backend resta in locale su 127.0.0.1:{porta}; non aprire porte sul router.")
-        print("  - Non esporre 8006 di Proxmox né il token; limita l'accesso con le ACL del tailnet.")
+            print(L("\nAvviso: il comando `tailscale` non risulta installato su questa macchina: installalo e avvia `tailscale up`.", "\nWarning: the `tailscale` command is not installed on this machine: install it and run `tailscale up`."))
+        print(L("\nProssimi passi (Tailscale Serve sulla stessa macchina):", "\nNext steps (Tailscale Serve on this machine):"))
+        print(L(f"  - Installa/avvia Tailscale su questa macchina (`tailscale up`) e accedi al tuo tailnet.", f"  - Install/start Tailscale on this machine (`tailscale up`) and join your tailnet."))
+        print(L(f"  - Esponi il backend locale: tailscale serve --bg {porta}", f"  - Expose the local backend: tailscale serve --bg {porta}"))
+        print(L("  - `tailscale serve status` mostra l'URL HTTPS: il suo nome host deve essere esattamente", "  - `tailscale serve status` shows the HTTPS URL: its host name must be exactly"))
+        print(L(f"    {dominio} (altrimenti correggi `nomi` in configurazione o usa quel nome).", f"    {dominio} (otherwise fix `nomi` in the configuration or use that name)."))
+        print(L(f"  - Il backend resta in locale su 127.0.0.1:{porta}; non aprire porte sul router.", f"  - The backend stays local on 127.0.0.1:{porta}; do not open ports on the router."))
+        print(L("  - Non esporre 8006 di Proxmox né il token; limita l'accesso con le ACL del tailnet.", "  - Do not expose Proxmox's 8006 or the token; restrict access with the tailnet ACLs."))
     elif scelta == "7":
-        print("\nModalità esperto: prosegui con la tua configurazione.")
-        print(f"  - ascolto: {ascolto}" + (" (solo 127.0.0.1)" if ascolto == "locale" else ""))
+        print(L("\nModalità esperto: prosegui con la tua configurazione.", "\nExpert mode: carry on with your own configuration."))
+        print(f"  - ascolto: {ascolto}" + (L(" (solo 127.0.0.1)", " (127.0.0.1 only)") if ascolto == "locale" else ""))
         print(f"  - fidati_proxy: {'true' if cfg.get('fidati_proxy') else 'false'}")
-        print(f"  - nomi: {', '.join(cfg.get('nomi') or []) or '(solo IP e nomi locali)'}")
-        print("  - Metti davanti un reverse proxy HTTPS (Caddy, nginx, Traefik), una VPN o un tunnel: termina qui TLS e inoltra al backend.")
-        print(f"  - Se il proxy è su un'altra macchina, raggiungi il backend solo via VPN o firewall, mai in HTTP su internet.")
-        print("  - fidati_proxy: true solo se il proxy è fidato e invia X-Forwarded-For e X-Forwarded-Proto; altrimenti lascialo false.")
-        print("  - Ogni nome pubblico deve stare in `nomi`, altrimenti il controllo Host risponde 403.")
-        print("  - Non esporre 8006 di Proxmox né il token Proxmox e non aprire 8787 in chiaro.")
-        print("  - Dopo ogni modifica a config.json riavvia il backend (su LXC: systemctl restart condominio).")
+        print(L(f"  - nomi: {', '.join(cfg.get('nomi') or []) or '(solo IP e nomi locali)'}", f"  - nomi: {', '.join(cfg.get('nomi') or []) or '(IPs and local names only)'}"))
+        print(L("  - Metti davanti un reverse proxy HTTPS (Caddy, nginx, Traefik), una VPN o un tunnel: termina qui TLS e inoltra al backend.", "  - Put an HTTPS reverse proxy (Caddy, nginx, Traefik), a VPN or a tunnel in front: it terminates TLS and forwards to the backend."))
+        print(L(f"  - Se il proxy è su un'altra macchina, raggiungi il backend solo via VPN o firewall, mai in HTTP su internet.", f"  - If the proxy is on another machine, reach the backend only through a VPN or firewall, never plain HTTP over the internet."))
+        print(L("  - fidati_proxy: true solo se il proxy è fidato e invia X-Forwarded-For e X-Forwarded-Proto; altrimenti lascialo false.", "  - fidati_proxy: true only if the proxy is trusted and sends X-Forwarded-For and X-Forwarded-Proto; otherwise leave it false."))
+        print(L("  - Ogni nome pubblico deve stare in `nomi`, altrimenti il controllo Host risponde 403.", "  - Every public name must be in `nomi`, otherwise the Host check answers 403."))
+        print(L("  - Non esporre 8006 di Proxmox né il token Proxmox e non aprire 8787 in chiaro.", "  - Do not expose Proxmox's 8006 or the Proxmox token and do not open 8787 in plain HTTP."))
+        print(L("  - Dopo ogni modifica a config.json riavvia il backend (su LXC: systemctl restart condominio).", "  - After every change to config.json restart the backend (on LXC: systemctl restart condominio)."))
 
 
 def configura_comandi(cfg):
     """Abilita le levette e sceglie le macchine da non toccare."""
-    print("\nLevette di accensione, spegnimento e riavvio nella finestra di ogni macchina.")
-    print("Ogni azione chiede la password di root di Proxmox; funzionano solo via HTTPS o da questo computer.")
-    cfg["comandi"] = _chiedi("Le abilito?", cfg.get("comandi") is True)
+    print(L("\nLevette di accensione, spegnimento e riavvio nella finestra di ogni macchina.", "\nPower on, shutdown and restart levers in each machine's window."))
+    print(L("Ogni azione chiede la password di root di Proxmox; funzionano solo via HTTPS o da questo computer.", "Every action asks for the Proxmox root password; they only work over HTTPS or from this computer."))
+    cfg["comandi"] = _chiedi(L("Le abilito?", "Enable them?"), cfg.get("comandi") is True)
     if not cfg["comandi"]:
         return cfg
     attuali = numeri(cfg.get("bloccati"))
@@ -892,111 +934,112 @@ def configura_comandi(cfg):
         macchine = sorted((o for o in Pve(cfg).get("/cluster/resources") or [] if o.get("type") in ("lxc", "qemu") and not o.get("template")), key=lambda o: o["vmid"])
     except (Errore, SystemExit, KeyError) as e:
         macchine = []
-        print(f"Non riesco a leggere l'elenco delle macchine ({e}).")
+        print(L(f"Non riesco a leggere l'elenco delle macchine ({testo(getattr(e, 'msg', e), LINGUA)}).", f"Cannot read the list of machines ({testo(getattr(e, 'msg', e), LINGUA)})."))
     for o in macchine:
         motivo = blocco_di(o, attuali, int(cfg.get("proprio") or 0))
-        nota = {"tag": " [bloccata dal tag]", "dashboard": " [bloccata: ospita la dashboard]", "config": " [bloccata]"}.get(motivo, "")
+        nota = {"tag": L(" [bloccata dal tag]", " [locked by tag]"), "dashboard": L(" [bloccata: ospita la dashboard]", " [locked: hosts the dashboard]"), "config": L(" [bloccata]", " [locked]")}.get(motivo, "")
         print(f"  {o['vmid']:>5}  {o.get('name', '')}{nota}")
-    print(f"Si possono bloccare anche da Proxmox, con il tag {TAG_BLOCCO}.")
+    print(L(f"Si possono bloccare anche da Proxmox, con il tag {TAG_BLOCCO}.", f"You can also lock them from Proxmox, with the {TAG_BLOCCO} tag."))
     while True:
-        r = _testo("Numeri da bloccare, separati da virgola (- per nessuno)", ", ".join(map(str, sorted(attuali))) or "-")
+        r = _testo(L("Numeri da bloccare, separati da virgola (- per nessuno)", "Numbers to lock, comma separated (- for none)"), ", ".join(map(str, sorted(attuali))) or "-")
         pezzi = [x for x in re.split(r"[;, ]+", r) if x and x != "-"]
         if all(x.isdigit() for x in pezzi):
             cfg["bloccati"] = sorted(numeri(pezzi))
             return cfg
-        print("Scrivi solo numeri di macchina, per esempio: 100, 105")
+        print(L("Scrivi solo numeri di macchina, per esempio: 100, 105", "Type machine numbers only, for example: 100, 105"))
 
 
 def configura(percorso):
     """Wizard di configurazione iniziale, condiviso da Linux desktop e LXC."""
-    print("=== Condominio Koi - configurazione ===")
+    print(L("=== Condominio Koi - configurazione ===", "=== Condominio Koi - setup ==="))
     esistente = {}
     if os.path.exists(percorso):
         try:
             esistente = leggi_config(percorso)
         except (OSError, ValueError):
             esistente = {}
+    usa_lingua(esistente)
     cfg = dict(esistente)
     accesso = dict(cfg.get("accesso") or {})
     accesso.pop("fidati_proxy", None)
 
     mantieni = bool(cfg.get("url") and cfg.get("token") and cfg.get("impronta"))
     if mantieni:
-        print(f"Trovata configurazione: {percorso}")
-        mantieni = _chiedi("Mantengo indirizzo e token di Proxmox già salvati?", True)
+        print(L(f"Trovata configurazione: {percorso}", f"Found configuration: {percorso}"))
+        mantieni = _chiedi(L("Mantengo indirizzo e token di Proxmox già salvati?", "Keep the saved Proxmox address and token?"), True)
 
     if mantieni:
-        print("Uso Proxmox già configurato.")
+        print(L("Uso Proxmox già configurato.", "Using the already configured Proxmox."))
     else:
         while True:
-            grezzo = _testo("Indirizzo di Proxmox (es. 192.168.1.10 oppure https://192.168.1.10:8006)")
+            grezzo = _testo(L("Indirizzo di Proxmox (es. 192.168.1.10 oppure https://192.168.1.10:8006)", "Proxmox address (e.g. 192.168.1.10 or https://192.168.1.10:8006)"))
             grezzo = grezzo.replace("https://", "").replace("http://", "").split("/")[0]
             if not grezzo:
                 continue
             if ":" in grezzo:
                 host, _, p = grezzo.rpartition(":")
                 if not p.isdigit():
-                    print("Indirizzo non valido.")
+                    print(L("Indirizzo non valido.", "Invalid address."))
                     continue
                 porta_pve = int(p)
             else:
                 host, porta_pve = grezzo, 8006
             if not host or porta_pve < 1 or porta_pve > 65535:
-                print("Indirizzo non valido.")
+                print(L("Indirizzo non valido.", "Invalid address."))
                 continue
             try:
                 impronta = impronta_certificato(host, porta_pve)
             except Errore as e:
-                print(e)
-                if not _chiedi("Riprovare?", True):
+                print(testo(e.msg, LINGUA))
+                if not _chiedi(L("Riprovare?", "Retry?"), True):
                     raise SystemExit(1)
                 continue
-            print(f"Impronta del certificato di {host}:")
+            print(L(f"Impronta del certificato di {host}:", f"Certificate fingerprint of {host}:"))
             print(f"  {impronta}")
-            print("Confrontala in Proxmox (Nodo > Sistema > Certificati: pveproxy-ssl.pem o pve-ssl.pem).")
-            if not _chiedi("Corrisponde?", False):
+            print(L("Confrontala in Proxmox (Nodo > Sistema > Certificati: pveproxy-ssl.pem o pve-ssl.pem).", "Compare it in Proxmox (Node > System > Certificates: pveproxy-ssl.pem or pve-ssl.pem)."))
+            if not _chiedi(L("Corrisponde?", "Does it match?"), False):
                 continue
-            token_id = _testo("ID del token (es. condominio@pve!dashboard)")
+            token_id = _testo(L("ID del token (es. condominio@pve!dashboard)", "Token ID (e.g. condominio@pve!dashboard)"))
             if not re.match(r"^[^@\s]+@[^!\s]+![\w.-]+$", token_id):
-                print("L'ID del token ha la forma utente@realm!nome.")
+                print(L("L'ID del token ha la forma utente@realm!nome.", "The token ID looks like user@realm!name."))
                 continue
-            segreto = getpass.getpass("Segreto del token: ").strip()
+            segreto = getpass.getpass(L("Segreto del token: ", "Token secret: ")).strip()
             if not re.match(r"^[0-9a-fA-F-]{36}$", segreto):
-                print("Il segreto è un codice di 36 caratteri.")
+                print(L("Il segreto è un codice di 36 caratteri.", "The secret is a 36-character code."))
                 continue
             nuovo = {"url": f"https://{host}:{porta_pve}", "impronta": impronta, "token": f"{token_id}={segreto}", "nodo": ""}
             try:
                 Lettore(Pve(nuovo).get).controlla_permessi()
             except Errore as e:
-                print(f"Verifica non riuscita: {e}")
-                if _chiedi("Riprovare?", True):
+                print(L("Verifica non riuscita: ", "Check failed: ") + testo(e.msg, LINGUA))
+                if _chiedi(L("Riprovare?", "Retry?"), True):
                     continue
                 raise SystemExit(1)
             cfg.update(nuovo)
-            print("Token verificato: può solo leggere (PVEAuditor).")
+            print(L("Token verificato: può solo leggere (PVEAuditor).", "Token checked: it can only read (PVEAuditor)."))
             break
 
-    print("\nDove vuoi aprire la dashboard?")
+    print(L("\nDove vuoi aprire la dashboard?", "\nWhere do you want to open the dashboard?"))
     tailscale_ok = shutil.which("tailscale") is not None
-    print("  1) Solo questo computer (127.0.0.1)")
-    print("  2) Rete di casa / LAN (serve la password)")
-    print("  3) Caddy/HTTPS sulla stessa macchina (serve la password)")
-    print("  4) Caddy su un altro server, collegato via ZeroTier (serve la password)")
-    print("  5) Caddy su un altro server, collegato via Tailscale (serve la password)")
-    print("  6) Tailscale Serve sulla stessa macchina" + ("" if tailscale_ok else " [Tailscale non risulta installato]") + " (serve la password)")
-    print("  7) Altro / configurazione manuale (esperto: proxy, VPN o tunnel scelto da te)")
+    print(L("  1) Solo questo computer (127.0.0.1)", "  1) This computer only (127.0.0.1)"))
+    print(L("  2) Rete di casa / LAN (serve la password)", "  2) Home network / LAN (password required)"))
+    print(L("  3) Caddy/HTTPS sulla stessa macchina (serve la password)", "  3) Caddy/HTTPS on this machine (password required)"))
+    print(L("  4) Caddy su un altro server, collegato via ZeroTier (serve la password)", "  4) Caddy on another server, connected via ZeroTier (password required)"))
+    print(L("  5) Caddy su un altro server, collegato via Tailscale (serve la password)", "  5) Caddy on another server, connected via Tailscale (password required)"))
+    print(L("  6) Tailscale Serve sulla stessa macchina", "  6) Tailscale Serve on this machine") + ("" if tailscale_ok else L(" [Tailscale non risulta installato]", " [Tailscale is not installed]")) + L(" (serve la password)", " (password required)"))
+    print(L("  7) Altro / configurazione manuale (esperto: proxy, VPN o tunnel scelto da te)", "  7) Other / manual configuration (expert: your own proxy, VPN or tunnel)"))
     while True:
-        scelta = _testo("Scelta", "1")
+        scelta = _testo(L("Scelta", "Choice"), "1")
         if scelta in ("1", "2", "3", "4", "5", "6", "7"):
             break
-        print("Scelta non valida.")
+        print(L("Scelta non valida.", "Invalid choice."))
     cfg.pop("fidati_proxy", None)
     if scelta == "1":
         cfg["ascolto"] = "locale"
         cfg["nomi"] = []
-        vuole_password = _chiedi("Vuoi una password anche in locale?", bool(accesso.get("password")))
+        vuole_password = _chiedi(L("Vuoi una password anche in locale?", "Do you want a password for local access too?"), bool(accesso.get("password")))
         if not vuole_password and accesso.get("password"):
-            if _chiedi("Elimino la password attuale?", False):
+            if _chiedi(L("Elimino la password attuale?", "Remove the current password?"), False):
                 accesso.pop("password", None)
     elif scelta == "2":
         cfg["ascolto"] = "rete"
@@ -1005,40 +1048,40 @@ def configura(percorso):
     elif scelta == "3":
         cfg["ascolto"] = "locale"
         cfg["fidati_proxy"] = True
-        cfg["nomi"] = [_chiedi_host("Dominio pubblico (es. condominio.example.com)")]
+        cfg["nomi"] = [_chiedi_host(L("Dominio pubblico (es. condominio.example.com)", "Public domain (e.g. condominio.example.com)"))]
         vuole_password = True
     elif scelta == "4":
         cfg["fidati_proxy"] = True
         cfg["ascolto"] = _chiedi_ip(
-            "Indirizzo ZeroTier di questa macchina (es. 10.147.20.20)",
+            L("Indirizzo ZeroTier di questa macchina (es. 10.147.20.20)", "ZeroTier address of this machine (e.g. 10.147.20.20)"),
             _RETI_PRIVATE,
-            "Deve essere un indirizzo IPv4 privato della rete ZeroTier (es. 10.147.20.x).",
+            L("Deve essere un indirizzo IPv4 privato della rete ZeroTier (es. 10.147.20.x).", "It must be a private IPv4 address of the ZeroTier network (e.g. 10.147.20.x)."),
         )
-        cfg["nomi"] = [_chiedi_host("Dominio pubblico (es. condominio.example.com)")]
+        cfg["nomi"] = [_chiedi_host(L("Dominio pubblico (es. condominio.example.com)", "Public domain (e.g. condominio.example.com)"))]
         vuole_password = True
     elif scelta == "5":
         if not tailscale_ok:
-            print("Avviso: Tailscale non risulta installato; il wizard salva comunque la configurazione.")
+            print(L("Avviso: Tailscale non risulta installato; il wizard salva comunque la configurazione.", "Warning: Tailscale is not installed; the wizard saves the configuration anyway."))
         cfg["fidati_proxy"] = True
         cfg["ascolto"] = _chiedi_ip(
-            "Indirizzo Tailscale di questa macchina (es. 100.64.0.10)",
+            L("Indirizzo Tailscale di questa macchina (es. 100.64.0.10)", "Tailscale address of this machine (e.g. 100.64.0.10)"),
             (_RETE_TAILSCALE,),
-            "Deve essere un indirizzo Tailscale IPv4 (100.64.0.0/10).",
+            L("Deve essere un indirizzo Tailscale IPv4 (100.64.0.0/10).", "It must be a Tailscale IPv4 address (100.64.0.0/10)."),
         )
-        cfg["nomi"] = [_chiedi_host("Dominio pubblico (es. condominio.example.com)")]
+        cfg["nomi"] = [_chiedi_host(L("Dominio pubblico (es. condominio.example.com)", "Public domain (e.g. condominio.example.com)"))]
         vuole_password = True
     elif scelta == "6":
         if not tailscale_ok:
-            print("Avviso: Tailscale non risulta installato; il wizard salva comunque la configurazione.")
+            print(L("Avviso: Tailscale non risulta installato; il wizard salva comunque la configurazione.", "Warning: Tailscale is not installed; the wizard saves the configuration anyway."))
         cfg["ascolto"] = "locale"
         cfg["fidati_proxy"] = True
-        cfg["nomi"] = [_chiedi_host("Nome completo Tailscale (es. condominio.tail1234.ts.net)")]
+        cfg["nomi"] = [_chiedi_host(L("Nome completo Tailscale (es. condominio.tail1234.ts.net)", "Full Tailscale name (e.g. condominio.tail1234.ts.net)"))]
         vuole_password = True
     else:
-        print("\nModalità esperto: imposta tu proxy, VPN o tunnel davanti al backend.")
-        print("  ascolto: 'locale' (127.0.0.1), 'rete' (tutte le interfacce) oppure un IP esplicito.")
+        print(L("\nModalità esperto: imposta tu proxy, VPN o tunnel davanti al backend.", "\nExpert mode: set up your own proxy, VPN or tunnel in front of the backend."))
+        print(L("  ascolto: 'locale' (127.0.0.1), 'rete' (tutte le interfacce) oppure un IP esplicito.", "  ascolto: 'locale' (127.0.0.1), 'rete' (all interfaces) or an explicit IP."))
         while True:
-            ascolto = _testo("Ascolto (locale, rete oppure IP)", "locale").strip().lower()
+            ascolto = _testo(L("Ascolto (locale, rete oppure IP)", "Listen on (locale, rete or IP)"), "locale").strip().lower()
             if ascolto in ("locale", "rete"):
                 break
             try:
@@ -1048,11 +1091,11 @@ def configura(percorso):
                     break
             except ValueError:
                 pass
-            print("Valore non valido: locale, rete oppure un indirizzo IPv4.")
+            print(L("Valore non valido: locale, rete oppure un indirizzo IPv4.", "Invalid value: locale, rete or an IPv4 address."))
         cfg["ascolto"] = ascolto
-        if _chiedi("Davanti c'è un proxy fidato (Caddy, reverse proxy o tunnel sulla stessa macchina o via VPN)?", False):
+        if _chiedi(L("Davanti c'è un proxy fidato (Caddy, reverse proxy o tunnel sulla stessa macchina o via VPN)?", "Is there a trusted proxy in front (Caddy, reverse proxy or tunnel on this machine or via VPN)?"), False):
             cfg["fidati_proxy"] = True
-        grezzi = _testo("Nomi host pubblici accettati, separati da virgola (vuoto = solo IP e nomi locali)", "")
+        grezzi = _testo(L("Nomi host pubblici accettati, separati da virgola (vuoto = solo IP e nomi locali)", "Accepted public host names, comma separated (empty = IPs and local names only)"), "")
         nomi = []
         for n in grezzi.split(","):
             n = n.strip().lower()
@@ -1061,30 +1104,30 @@ def configura(percorso):
             if re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", n) and ".." not in n:
                 nomi.append(n)
             else:
-                print(f"  ignoro nome non valido: {n}")
+                print(L(f"  ignoro nome non valido: {n}", f"  ignoring invalid name: {n}"))
         cfg["nomi"] = nomi
         if ascolto == "locale":
-            vuole_password = _chiedi("Vuoi una password anche in locale?", bool(accesso.get("password")))
+            vuole_password = _chiedi(L("Vuoi una password anche in locale?", "Do you want a password for local access too?"), bool(accesso.get("password")))
             if not vuole_password and accesso.get("password"):
-                if _chiedi("Elimino la password attuale?", False):
+                if _chiedi(L("Elimino la password attuale?", "Remove the current password?"), False):
                     accesso.pop("password", None)
         else:
             vuole_password = True
 
     if vuole_password:
         if accesso.get("password"):
-            if _chiedi("La password è già impostata. Vuoi cambiarla?", False):
+            if _chiedi(L("La password è già impostata. Vuoi cambiarla?", "A password is already set. Do you want to change it?"), False):
                 accesso["password"] = hash_password(_nuova_password())
         else:
             accesso["password"] = hash_password(_nuova_password())
     if accesso.get("password"):
         if accesso.get("totp"):
-            if _chiedi("TOTP è attivo. Vuoi rigenerarlo?", False):
+            if _chiedi(L("TOTP è attivo. Vuoi rigenerarlo?", "TOTP is on. Do you want to regenerate it?"), False):
                 accesso["totp"] = nuovo_segreto_totp()
-                print(f"Nuovo segreto TOTP: {accesso['totp']}")
-        elif _chiedi("Attivare il codice TOTP (6 cifre)?", False):
+                print(L(f"Nuovo segreto TOTP: {accesso['totp']}", f"New TOTP secret: {accesso['totp']}"))
+        elif _chiedi(L("Attivare il codice TOTP (6 cifre)?", "Turn on the TOTP code (6 digits)?"), False):
             accesso["totp"] = nuovo_segreto_totp()
-            print(f"Segreto TOTP: {accesso['totp']}")
+            print(L(f"Segreto TOTP: {accesso['totp']}", f"TOTP secret: {accesso['totp']}"))
             print(f"URI: otpauth://totp/Condominio%20Koi?secret={accesso['totp']}&issuer=Condominio%20Koi")
     if accesso.get("totp") and not accesso.get("password"):
         accesso.pop("totp", None)
@@ -1094,15 +1137,21 @@ def configura(percorso):
     else:
         cfg.pop("caddy", None)
     configura_comandi(cfg)
+    cfg["lingua"] = LINGUA
     scrivi_config(percorso, cfg)
 
-    print(f"\nConfigurazione salvata in {percorso}")
-    print(f"  ascolto: {cfg.get('ascolto')}" + (" (dietro proxy fidato)" if cfg.get("fidati_proxy") else ""))
-    print(f"  password: {'sì' if accesso.get('password') else 'no'}" + (f", TOTP: sì" if accesso.get("totp") else ""))
+    print(L(f"\nConfigurazione salvata in {percorso}", f"\nConfiguration saved in {percorso}"))
+    print(f"  ascolto: {cfg.get('ascolto')}" + (L(" (dietro proxy fidato)", " (behind a trusted proxy)") if cfg.get("fidati_proxy") else ""))
+    print(f"  password: {L('sì', 'yes') if accesso.get('password') else 'no'}" + (L(", TOTP: sì", ", TOTP: yes") if accesso.get("totp") else ""))
     _guida_accesso(cfg, scelta, tailscale_ok)
     if scelta in ("1", "2"):
-        print("\nPer cambiare in seguito: server.py --configura /etc/condominio/config.json")
+        print(L("\nPer cambiare in seguito: server.py --configura /etc/condominio/config.json", "\nTo change it later: server.py --configura /etc/condominio/config.json"))
     return cfg
+
+
+def usa_lingua(cfg):
+    global LINGUA
+    LINGUA = lingua_scelta(cfg)
 
 
 def comando(azione, percorso, riposo):
@@ -1110,69 +1159,70 @@ def comando(azione, percorso, riposo):
         return configura(percorso)
     try:
         cfg = leggi_config(percorso)
+        usa_lingua(cfg)
     except FileNotFoundError:
-        raise SystemExit(f"Configurazione non trovata: {percorso}")
+        raise SystemExit(L(f"Configurazione non trovata: {percorso}", f"Configuration not found: {percorso}"))
     if azione == "--caddyfile":
         testo = testo_caddyfile(cfg)
         if not testo:
-            raise SystemExit("Niente Caddyfile: serve almeno un nome pubblico in `nomi` e `ascolto` locale o su un IP.")
+            raise SystemExit(L("Niente Caddyfile: serve almeno un nome pubblico in `nomi` e `ascolto` locale o su un IP.", "No Caddyfile: you need at least one public name in `nomi` and `ascolto` set to local or an IP."))
         print(testo, end="")
         return
     if azione == "--comandi":
         configura_comandi(cfg)
         scrivi_config(percorso, cfg)
-        print(f"Comandi: {'attivi' if cfg['comandi'] else 'disattivati'}. Riavvia la dashboard per applicare.")
+        print(L(f"Comandi: {'attivi' if cfg['comandi'] else 'disattivati'}. Riavvia la dashboard per applicare.", f"Controls: {'on' if cfg['comandi'] else 'off'}. Restart the dashboard to apply."))
         return
     accesso = cfg.setdefault("accesso", {})
     if azione == "--password":
-        prima = getpass.getpass("Nuova password: ")
+        prima = getpass.getpass(L("Nuova password: ", "New password: "))
         if len(prima) < 8:
-            raise SystemExit("La password deve avere almeno 8 caratteri.")
-        if prima != getpass.getpass("Ripeti la password: "):
-            raise SystemExit("Le password non coincidono.")
+            raise SystemExit(L("La password deve avere almeno 8 caratteri.", "The password must be at least 8 characters."))
+        if prima != getpass.getpass(L("Ripeti la password: ", "Repeat the password: ")):
+            raise SystemExit(L("Le password non coincidono.", "The passwords do not match."))
         accesso["password"] = hash_password(prima)
         scrivi_config(percorso, cfg)
-        print("Password impostata.")
+        print(L("Password impostata.", "Password set."))
     elif azione in ("--totp", "--totp-nuovo"):
         if azione == "--totp" and accesso.get("totp"):
             segreto = accesso["totp"]
-            print("TOTP già attivo. Per rigenerarlo usa --totp-nuovo.")
+            print(L("TOTP già attivo. Per rigenerarlo usa --totp-nuovo.", "TOTP already on. Use --totp-nuovo to regenerate it."))
         else:
             segreto = nuovo_segreto_totp()
             accesso["totp"] = segreto
             scrivi_config(percorso, cfg)
-            print("TOTP attivato.")
+            print(L("TOTP attivato.", "TOTP turned on."))
         etichetta = "Condominio Koi"
-        print(f"Segreto: {segreto}")
+        print(L(f"Segreto: {segreto}", f"Secret: {segreto}"))
         print(f"URI: otpauth://totp/Condominio%20Koi?secret={segreto}&issuer=Condominio%20Koi")
     elif azione == "--totp-off":
         accesso.pop("totp", None)
         scrivi_config(percorso, cfg)
-        print("TOTP disattivato.")
+        print(L("TOTP disattivato.", "TOTP turned off."))
     elif azione == "--token-api":
         if not riposo or not riposo[0].strip():
-            raise SystemExit("Indica un nome: server.py --token-api NOME")
+            raise SystemExit(L("Indica un nome: server.py --token-api NOME", "Give a name: server.py --token-api NAME"))
         nome = riposo[0].strip()
         token = secrets.token_urlsafe(32)
         elenco = [t for t in (accesso.get("token") or []) if not (isinstance(t, dict) and t.get("nome") == nome)]
         elenco.append({"nome": nome, "hash": impronta_token(token)})
         accesso["token"] = elenco
         scrivi_config(percorso, cfg)
-        print(f"Token API '{nome}' creato. Copialo ora, non verrà mostrato di nuovo:")
+        print(L(f"Token API '{nome}' creato. Copialo ora, non verrà mostrato di nuovo:", f"API token '{nome}' created. Copy it now, it will not be shown again:"))
         print(token)
     elif azione == "--revoca-token":
         if not riposo or not riposo[0].strip():
-            raise SystemExit("Indica un nome: server.py --revoca-token NOME")
+            raise SystemExit(L("Indica un nome: server.py --revoca-token NOME", "Give a name: server.py --revoca-token NAME"))
         nome = riposo[0].strip()
         prima = accesso.get("token") or []
         elenco = [t for t in prima if not (isinstance(t, dict) and t.get("nome") == nome)]
         if len(elenco) == len(prima):
-            raise SystemExit(f"Token '{nome}' non trovato.")
+            raise SystemExit(L(f"Token '{nome}' non trovato.", f"Token '{nome}' not found."))
         accesso["token"] = elenco
         scrivi_config(percorso, cfg)
-        print(f"Token API '{nome}' revocato.")
+        print(L(f"Token API '{nome}' revocato.", f"API token '{nome}' revoked."))
     else:
-        raise SystemExit(f"Azione sconosciuta: {azione}")
+        raise SystemExit(L(f"Azione sconosciuta: {azione}", f"Unknown action: {azione}"))
 
 
 def analizza_argomenti(args):
@@ -1183,7 +1233,7 @@ def analizza_argomenti(args):
         azione = args.pop(0)
     if azione in ("--token-api", "--revoca-token"):
         if not args or not args[0].strip():
-            raise SystemExit(f"Indica un nome: server.py {azione} NOME [config.json]")
+            raise SystemExit(L(f"Indica un nome: server.py {azione} NOME [config.json]", f"Give a name: server.py {azione} NAME [config.json]"))
         riposo = [args.pop(0).strip()]
         percorso = percorso_config(args[0] if args else None)
     else:
@@ -1197,6 +1247,7 @@ def main():
     if azione:
         return comando(azione, percorso, riposo)
     cfg = leggi_config(percorso)
+    usa_lingua(cfg)
     nomi = {"localhost", socket.gethostname().lower(), *(n.lower() for n in (cfg.get("nomi") or []))}
     porta = int(cfg.get("porta", 8787))
     acc_cfg = dict(cfg.get("accesso") or {})
@@ -1207,7 +1258,7 @@ def main():
     pve = Pve(cfg)
     memoria = Memoria(Lettore(pve.get, cfg.get("nodo", ""), cfg.get("bloccati"), cfg.get("proprio")))
     comandi = Comandi(pve, cfg)
-    print(f"Condominio Koi su {host}:{porta}" + ("" if accesso.attivo else " (senza password)"), flush=True)
+    print(L("Condominio Koi su ", "Condominio Koi on ") + f"{host}:{porta}" + ("" if accesso.attivo else L(" (senza password)", " (no password)")), flush=True)
     ThreadingHTTPServer((host, porta), gestore(memoria, nomi, accesso, comandi)).serve_forever()
 
 

@@ -1,5 +1,7 @@
 # Configurazione
 
+[English](en/CONFIGURATION.md)
+
 Le stesse chiavi valgono per `server.py` (Linux desktop, LXC) e `server.ps1` (Windows), salvo dove indicato. Il file è JSON; su Windows si trova in `%APPDATA%\CondominioKoi\config.json`, su Linux in `/etc/condominio/config.json` (LXC) oppure `~/.config/condominio-koi/config.json` (desktop).
 
 ## Chiavi principali
@@ -10,6 +12,7 @@ Le stesse chiavi valgono per `server.py` (Linux desktop, LXC) e `server.ps1` (Wi
 | `impronta` | sì | SHA-256 del certificato di Proxmox |
 | `token` | sì | token API Proxmox con ruolo `PVEAuditor`. **Su Windows è cifrato con DPAPI**, su Linux è in chiaro (file con permessi `600`) |
 | `nodo` | no | se indicato si vede solo quel nodo; se manca, in un cluster si sceglie nella pagina e si parte da quello che risponde |
+| `lingua` | no | `it` o `en`: lingua dei messaggi a riga di comando e nei log. La scrive il wizard; `KOI_LANG` ha la precedenza. La pagina ha la sua scelta, nel browser |
 | `porta` | no | porta HTTP, default `8787` (`server.py`; su Windows usare `-Porta`) |
 | `ascolto` | no | `locale` = solo `127.0.0.1`/`localhost`; `rete` = tutte le interfacce; oppure un IP esplicito. Default: `rete` in `server.py` (compatibilità con gli LXC esistenti), `locale` in `server.ps1` |
 | `nomi` | no | altri nomi host accettati oltre a IP, `localhost`, `*.local`, `*.lan`, `*.home.arpa`, `*.internal` |

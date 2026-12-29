@@ -1,110 +1,115 @@
 # Condominio Koi
 
-![La dashboard di sera: palazzo, casette e stagno](docs/copertina.jpg)
+**English** · [Italiano](README.it.md)
 
-*Esempio con nomi e valori inventati.*
+![The dashboard in the evening: building, houses and pond](docs/copertina.jpg)
 
-Dashboard in pixel art per server Proxmox VE. Il server è un condominio: a colpo d'occhio si vede chi è acceso, chi è sotto sforzo e quanta rete passa.
+*Example with made-up names and values.*
 
-Cliccando una macchina si apre la sua scheda, in stile anni '90. La dashboard di suo legge soltanto. Se le abiliti, le levette della scheda accendono, spengono e riavviano, chiedendo ogni volta la password di root di Proxmox ([come funziona](LEGGIMI.md#levette)).
+A pixel art dashboard for Proxmox VE servers. The server is an apartment building: at a glance you see who is on, who is under strain and how much network traffic is flowing.
 
-> Progetto indipendente: non è un prodotto Proxmox e non è affiliato a Proxmox Server Solutions GmbH, né approvato o sponsorizzato da essa. Proxmox® è un marchio registrato di Proxmox Server Solutions GmbH, citato solo per indicare la compatibilità.
+Click a machine to open its card, 90s style. By default the dashboard only reads. If you enable them, the levers on the card power on, shut down and restart, asking for the Proxmox root password every time ([how it works](GUIDE.md#levers)).
 
-## Come si legge la scena
+> Independent project: it is not a Proxmox product and is not affiliated with, approved or sponsored by Proxmox Server Solutions GmbH. Proxmox® is a registered trademark of Proxmox Server Solutions GmbH, mentioned only to state compatibility.
 
-| Nella scena | Sul server |
+## Reading the scene
+
+| In the scene | On the server |
 |---|---|
-| Appartamento | un LXC |
-| Casetta | una VM |
-| Persone in casa | CPU: da 1 (sotto il 10%) a 10 (dal 90%) |
-| Scatoloni | RAM: uno ogni 10% |
-| Stanza buia | spento |
-| Avviso rosso sulla porta | era acceso e si è fermato da solo |
-| Puntino ambra | spento, ma con l'avvio automatico |
-| Luce blu | VM in pausa |
-| Cascata e ruscello | download e upload totali |
-| Carpe koi | le 12 macchine accese con più traffico |
-| Seminterrato | CPU, RAM e disco più pieno dell'host |
-| Temporale | CPU dell'host dall'85% o RAM dal 90% |
-| Nebbia | i dati non arrivano |
+| Apartment | an LXC |
+| Small house | a VM |
+| People at home | CPU: from 1 (below 10%) to 10 (90% and up) |
+| Boxes | RAM: one every 10% |
+| Dark room | off |
+| Red notice on the door | it was running and stopped on its own |
+| Amber dot | off, but set to autostart |
+| Blue light | paused VM |
+| Waterfall and stream | total download and upload |
+| Koi fish | the 12 running machines with most traffic |
+| Basement | host CPU, RAM and fullest disk |
+| Thunderstorm | host CPU at 85% or more, or RAM at 90% or more |
+| Fog | no data is coming in |
 
-Il palazzo si costruisce da solo dall'elenco di Proxmox e si aggiorna quando aggiungi o togli una macchina.
+The building assembles itself from the Proxmox list and updates when you add or remove a machine.
 
-## Provarla senza server
+## Language
 
-Apri `index.html` nel browser: parte una demo con dati finti, scenari e cursori.
+The page, the server, the installers and the PowerShell scripts speak English and Italian. The page follows the browser language and has a menu at the top; the scripts follow the system language, or `KOI_LANG=it|en`. Some file names and configuration keys are Italian (`installa.sh` installs, `aggiorna.sh` updates, `avvia.sh` / `Avvia.cmd` start).
 
-## Installarla
+## Try it without a server
 
-Su Linux (desktop o host Proxmox) c'è un unico script con menu:
+Open `index.html` in a browser: a demo starts with fake data, scenarios and sliders.
+
+## Install
+
+On Linux (desktop or Proxmox host) a single script with a menu:
 
 ```bash
 bash installa.sh
 ```
 
-Per l'LXC sull'host Proxmox, in alternativa:
+For the LXC on the Proxmox host, alternatively:
 
 ```bash
-scp -r condominio-koi root@IP_DEL_SERVER:/root/
-ssh -t root@IP_DEL_SERVER bash /root/condominio-koi/installa.sh
+scp -r condominio-koi root@SERVER_IP:/root/
+ssh -t root@SERVER_IP bash /root/condominio-koi/installa.sh
 ```
 
-L'installatore LXC mostra un riepilogo e chiede conferma; poi crea un piccolo LXC Debian e un utente Proxmox in sola lettura. In entrambi i casi un wizard chiede come raggiungere la dashboard (solo locale, LAN, Caddy sulla stessa macchina, Caddy su un altro server via ZeroTier o Tailscale, Tailscale Serve oppure modalità manuale per esperti) e imposta password, TOTP e token API. Le opzioni Tailscale restano selezionabili, ma il wizard avvisa se `tailscale` non risulta installato.
+The LXC installer shows a summary and asks for confirmation, then creates a small Debian LXC and a read-only Proxmox user. In both cases a wizard asks how to reach the dashboard (local only, LAN, Caddy on the same machine, Caddy on another server via ZeroTier or Tailscale, Tailscale Serve or a manual mode for experts) and sets password, TOTP and API tokens.
 
-Su Windows si usa `installa-windows.ps1` direttamente dal PC, senza Python e senza LXC. La [guida](LEGGIMI.md) spiega installazione, aggiornamenti e rimozione; [CONFIGURAZIONE.md](docs/CONFIGURAZIONE.md) le opzioni di accesso.
+On Windows use `installa-windows.ps1` directly from the PC, without Python and without LXC. The [guide](GUIDE.md) covers installation, updates and removal; [CONFIGURATION.md](docs/en/CONFIGURATION.md) the access options.
 
-> Senza password la pagina è visibile a chiunque sia nella rete. Per l'accesso da fuori servono password e HTTPS (per esempio con Caddy) oppure una VPN privata (ZeroTier o Tailscale); il wizard copre questi casi e la configurazione manuale per esperti. Dettagli in [SICUREZZA.md](docs/SICUREZZA.md).
+> Without a password the page is visible to anyone on the network. Access from outside needs a password and HTTPS (for example with Caddy) or a private VPN (ZeroTier or Tailscale). Details in [SECURITY.md](docs/en/SECURITY.md).
 
-### Su quali server funziona
+### Which servers it works on
 
-Nulla è legato a un server particolare: macchine, risorse e dischi arrivano dall'API di Proxmox. L'installatore richiede:
+Nothing is tied to a particular server: machines, resources and disks come from the Proxmox API. The installer needs:
 
-- un bridge con indirizzo IPv4 (`vmbr0`, oppure `BRIDGE=nome`);
-- un DHCP su quella rete, oppure un IP fisso (con gateway e VLAN facoltativa);
-- internet, per scaricare il modello Debian.
+- a bridge with an IPv4 address (`vmbr0`, or `BRIDGE=name`);
+- DHCP on that network, or a static IP (with gateway and optional VLAN);
+- internet access, to download the Debian template.
 
-Finora è stata provata su un solo server, con un nodo. In un cluster si sceglie il nodo con i pulsanti sopra la scena (provato solo con un Proxmox finto); `nodo` nella [configurazione](docs/ARCHITETTURA.md) la limita a uno. I limiti ancora da superare sono nella [revisione](docs/REVISIONE.md).
+So far it has been tried on one server with one node. In a cluster you pick the node with the buttons above the scene (tested only against a fake Proxmox).
 
-## Contenuto
+## Contents
 
-| File | A cosa serve |
+| File | What it is for |
 |---|---|
-| `index.html` | la pagina: grafica, animazione, login e demo |
-| `server.py` | il backend per Linux (desktop e LXC, Python 3.9+, nessuna dipendenza) |
-| `installa.sh` | l'installatore per Linux: desktop o LXC su host Proxmox |
-| `aggiorna.sh` | aggiorna un LXC `condominio` già installato |
-| `avvia.sh` | l'avvio sul desktop Linux |
-| `server.ps1`, `Avvia.cmd` | il backend per Windows (PowerShell 5.1, senza Python) |
-| `installa-windows.ps1` | l'installatore per Windows |
-| `tests/` | le prove dei due backend, con dati inventati |
+| `index.html` | the page: graphics, animation, login and demo |
+| `server.py` | the Linux backend (desktop and LXC, Python 3.9+, no dependencies) |
+| `installa.sh` | Linux installer: desktop or LXC on a Proxmox host |
+| `aggiorna.sh` | updates an installed `condominio` LXC |
+| `avvia.sh` | start on a Linux desktop |
+| `server.ps1`, `Avvia.cmd` | Windows backend (PowerShell 5.1, no Python) |
+| `installa-windows.ps1` | Windows installer |
+| `tests/` | tests for both backends, with made-up data |
 
-## Documentazione
+## Documentation
 
-- [Guida all'uso](LEGGIMI.md): installare, aggiornare, rimuovere
-- [Configurazione](docs/CONFIGURAZIONE.md): chiavi di `config.json`, password, TOTP, token API, accesso da fuori (Caddy, ZeroTier, Tailscale o manuale)
-- [Manutenzione](docs/MANUTENZIONE.md): aggiornamenti, backup, recupero password, diagnosi, come aggiungere opzioni
-- [Architettura](docs/ARCHITETTURA.md): come funziona, formato dei dati, come modificarla
-- [Sicurezza](docs/SICUREZZA.md): permessi, token, password, accesso esterno
-- [Revisione](docs/REVISIONE.md): difetti noti e cosa è stato provato
+- [Guide](GUIDE.md): install, update, remove
+- [Configuration](docs/en/CONFIGURATION.md): `config.json` keys, password, TOTP, API tokens, access from outside
+- [Security](docs/en/SECURITY.md): permissions, tokens, passwords, external access
 
-## Provare il codice
+In Italian only: [maintenance](docs/MANUTENZIONE.md), [architecture](docs/ARCHITETTURA.md), [review and known issues](docs/REVISIONE.md).
 
-Con Python 3.9 o successivo:
+## Testing the code
+
+With Python 3.9 or later:
 
 ```bash
 python3 tests/test_server.py
 ```
 
-Su Windows, per l'altro backend:
+On Windows, for the other backend:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_server.ps1
 ```
 
-## Licenza e crediti
+## License and credits
 
-Copyright 2026 truetype74. Il codice è distribuito con licenza [Apache 2.0](LICENSE).
+Copyright 2026 truetype74. The code is released under the [Apache 2.0](LICENSE) license.
 
-Puoi usarlo, modificarlo e ridistribuirlo, anche a scopo commerciale. Se lo ridistribuisci, conserva il copyright e la licenza, riporta i crediti del file [NOTICE](NOTICE) e segnala i file che hai modificato. È gradito un link a questo progetto anche nella pagina.
+You can use, modify and redistribute it, also commercially. If you redistribute it, keep the copyright and license, carry over the credits in the [NOTICE](NOTICE) file and state which files you changed. A link to this project on the page is appreciated.
 
-Il codice è stato scritto in gran parte con l'aiuto di Claude, un'intelligenza artificiale di Anthropic.
+The code was written largely with the help of Claude, an AI by Anthropic.

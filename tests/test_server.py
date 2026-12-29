@@ -1,5 +1,6 @@
 """Prove di server.py con un Proxmox finto: non serve un server. Avvio: python3 tests/test_server.py"""
 import io, json, os, sys
+os.environ["KOI_LANG"] = "it"   # le prove confrontano i testi italiani
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import server as s
@@ -396,4 +397,21 @@ def chiedi_comandi(cfg, risposte):
 c = chiedi_comandi({}, ["s", "abc", "105, 100"]); assert c["comandi"] is True and c["bloccati"] == [100, 105]
 assert chiedi_comandi(dict(c), ["", ""])["bloccati"] == [100, 105] and chiedi_comandi(dict(c), ["", "-"])["bloccati"] == []
 assert chiedi_comandi({}, [""])["comandi"] is False
+# lingua: risposte secondo la richiesta, riga di comando secondo scelta o sistema
+st, corpo, _ = richiesta("GET /api/state", intestazioni={"X-Lingua": "en"})
+assert st == 200
+m = s.Memoria(s.Lettore(finto(guasto="/cluster/resources")[0]))
+assert json.loads(m.json(lingua="en"))["error"] == "rotto" and json.loads(m.json())["error"] == "rotto"
+m = s.Memoria(s.Lettore(finto([])[0]))
+assert json.loads(m.json(lingua="en"))["error"].startswith("The token has no permissions") and json.loads(m.json())["error"].startswith("Il token non ha permessi")
+assert s.testo(s.M("sì", "yes"), "en") == "yes" and s.testo("libero", "en") == "libero"
+salvate = {k: os.environ.pop(k, None) for k in ("KOI_LANG", "LC_ALL", "LC_MESSAGES", "LANG")}
+assert s.lingua_scelta() == "it" and s.lingua_scelta({"lingua": "en"}) == "en"
+os.environ["LANG"] = "de_DE.UTF-8"; assert s.lingua_scelta() == "en"
+os.environ["KOI_LANG"] = "it"; assert s.lingua_scelta({"lingua": "en"}) == "it"
+for k, v in salvate.items():
+    os.environ.pop(k, None)
+    if v is not None: os.environ[k] = v
+os.environ["KOI_LANG"] = "it"
+s.LINGUA = "it"
 print("tutte le prove superate")

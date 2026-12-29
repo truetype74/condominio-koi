@@ -160,3 +160,7 @@ Oltre 12 LXC ogni VM ha una casetta propria; altrimenti le VM condividono una o 
 I caratteri sono incorporati nella pagina: non ci sono richieste esterne.
 
 Il backend rilegge `index.html` a ogni apertura: dopo averlo sostituito basta ricaricare la pagina. Se cambia `server.py`, va riavviato il servizio.
+
+## Lingua
+
+Ogni testo sta accanto alla sua traduzione, senza file di dizionario: `T(it,en)` nella pagina, `M(it,en)` (messaggi per la pagina, scelti alla risposta) e `L(it,en)` (riga di comando) in `server.py` e `server.ps1`, `L "it" "en"` negli script bash. La pagina manda `X-Lingua: it|en` e il server traduce gli errori; senza intestazione risponde in italiano. Aggiungendo un testo, scrivi sempre le due lingue.

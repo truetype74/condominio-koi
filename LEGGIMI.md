@@ -2,6 +2,14 @@
 
 Dashboard in pixel art di un nodo Proxmox. L'elenco di LXC e VM arriva dal server: il palazzo si costruisce da solo e si aggiorna quando ne aggiungi o togli.
 
+## Lingua
+
+Italiano o inglese ([English guide](GUIDE.md)).
+
+- **Pagina:** segue la lingua del browser; il menu in alto la cambia e la scelta resta in quel browser.
+- **Installatori:** `installa.sh` e `installa-windows.ps1` la chiedono all'inizio e la salvano in `config.json` (`lingua`).
+- **Altri comandi:** vale `KOI_LANG=it|en`, poi `lingua` in configurazione, poi la lingua del sistema.
+
 ## La scheda di una macchina
 
 Cliccando un appartamento, una casetta o una carpa (o con il pulsante "Apri la scheda") si apre una finestra con stato, CPU, RAM, disco e, se abilitate, le levette per accendere, spegnere e riavviare. Si chiude con la × o con Esc. Per le VM Proxmox non conosce lo spazio occupato: si vede solo quello assegnato.

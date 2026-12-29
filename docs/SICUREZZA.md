@@ -1,5 +1,7 @@
 # Sicurezza
 
+[English](en/SECURITY.md)
+
 ## Protezioni presenti
 
 - **Token in sola lettura:** con il token il backend fa soltanto richieste GET. Il token ha il ruolo `PVEAuditor` e, se risulta avere altri privilegi, la dashboard si rifiuta di partire.
